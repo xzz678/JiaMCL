@@ -102,6 +102,23 @@ git push origin v1.8.6
 
 ---
 
+## 密钥与凭据（硬性规定）
+
+签名证书、口令、API Key、token 一律**不得进入仓库**，包括提交历史。
+
+正确流程：
+
+1. 密钥文件（`*.pfx` / `*.p12` / `*.jks` / `*.keystore` / `*.pem`）只存在本地或网盘，**放在仓库目录之外**
+2. 转成 Base64 存入仓库 `Settings → Secrets and variables → Actions`，命名统一用大写下划线（如 `CODE_SIGN_PFX_BASE64`）
+3. CI 里在 `RUNNER_TEMP` 还原临时文件，用完即弃，不要 `echo` 内容，不要打进 artifact
+4. `.gitignore` 已兜底 `*.pfx` / `*.p12` / `*.key`
+
+**如果不小心提交了**：先撤销/换发该密钥（公开即视为泄露），再用 `git filter-repo` 或 BFG 清理历史并强制推送。只删文件不留痕是无效的，历史里照样能取到。
+
+公开的 `.cer`（只含公钥）可以提交，也可以挂到 Release 方便用户手动信任。
+
+---
+
 ## 代码约定
 
 - 网络请求一律放 `ui/workers.py` 的后台任务里，不要在 UI 线程直接 `urlopen`
