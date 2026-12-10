@@ -1,6 +1,6 @@
 {
-  "version": "0.1.0-beta",
-  "notes": "JiaMCL 首个公开预发布版（Pre-release）。\n1. 云端构建 + 固定证书签名\n2. 功能与 1.8.7 一致，版本号重新起算\n3. 预发布版可能存在问题，稳定版请继续用 1.8.x",
-  "url": "https://github.com/xzz678/JiaMCL/releases/download/v0.1.0-beta/JiaMCL-0.1.0-beta.exe",
+  "version": "0.2.0",
+  "notes": "新增应用内议题提交，CI 全流程完善；顺带修掉 ruff 揪出的三处真 bug。\n· 应用内「提交议题」：崩溃弹窗与「设置 → 关于 → 问题反馈」可一键生成脱敏报告（自动附版本 / 系统 / 账号类型 / 日志尾部，令牌与用户名路径自动打码），复制并跳转 GitHub 议题表单\n· CI 增强：新增 ruff 静态检查、UI 模块离屏导入检查、文档与编码检查（UTF-8 / CHANGELOG / 相对链接）、核心冒烟测试；打标签发布时自动从 CHANGELOG 生成 Release 说明并同步 server/version.json 回 main\n· 微软 PKCE 登录路径缺 secrets / threading 导入，走到会直接 NameError\n· 实例编辑弹窗缺 CARD 导入，会直接崩\n· core/loaders.py 的 install 函数遮蔽同名模块导入\n· 清理 50+ 处未使用导入与变量，代码检查清零",
+  "url": "https://github.com/xzz678/JiaMCL/releases/download/v0.2.0/JiaMCL-0.2.0.exe",
   "force": false
 }
