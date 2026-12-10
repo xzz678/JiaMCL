@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        提之前先搜一下有没有重复 Issue。日志在 `%APPDATA%\JiaMCL\logs\`，崩溃截图也很有用。
+        提之前先搜一下有没有重复 Issue。也可以直接用启动器内「崩溃弹窗 → 提交议题」或「设置 → 关于 → 问题反馈」一键生成脱敏报告。日志在 `%APPDATA%\JiaMCL\logs\`，崩溃截图也很有用。
   - type: input
     id: version
     attributes:

@@ -67,22 +67,22 @@ git checkout main
 git pull
 
 # 2. 改版本号（三处都要改！）
-#    core/config.py  ->  VERSION = "1.8.6"
-#    main.py         ->  SetCurrentProcessExplicitAppUserModelID("JiaMCL.1.8.6")
-#    CHANGELOG.md    ->  新增 [1.8.6] - YYYY-MM-DD 小节
+#    core/config.py  ->  VERSION = "0.2.1"
+#    main.py         ->  SetCurrentProcessExplicitAppUserModelID("JiaMCL.0.2.1")
+#    CHANGELOG.md    ->  新增 [0.2.1] - YYYY-MM-DD 小节
 
 # 3. 提交并推送
 git add -A
-git commit -m "chore(release): 1.8.6"
+git commit -m "chore(release): 0.2.1"
 git push origin main
 
-# 4. 等 main 上 Build 变绿（Artifact 能下到 JiaMCL-1.8.6.exe）
+# 4. 等 main 上 CI 变绿（Artifact 能下到 JiaMCL-0.2.1.exe）
 
 # 5. 打标签触发发布
-git tag v1.8.6
-git push origin v1.8.6
+git tag v0.2.1
+git push origin v0.2.1
 
-# 6. CI 会校验 tag == VERSION，然后自动建 Release 并上传 exe + sha256
+# 6. CI 会校验 tag == VERSION 与 CHANGELOG 章节，然后自动建 Release（说明取自 CHANGELOG）并上传 exe + sha256
 #    校验失败会直接红，说明第 2 步漏改了
 ```
 
@@ -90,9 +90,9 @@ git push origin v1.8.6
 
 ```json
 {
-  "version": "1.8.6",
+  "version": "0.2.1",
   "notes": "1. xxx\n2. xxx",
-  "url": "https://github.com/xzz678/JiaMCL/releases/download/v1.8.6/JiaMCL-1.8.6.exe",
+  "url": "https://github.com/xzz678/JiaMCL/releases/download/v0.2.1/JiaMCL-0.2.1.exe",
   "force": false
 }
 ```

@@ -25,6 +25,7 @@
 | 微软登录 | 验证码（device code）流程，自动复制并打开网页；可选浏览器授权（PKCE + 本地回环）；Xbox Live → XSTS → Minecraft 令牌链，令牌自动续期 |
 | 联机 | e4mc 局域网联机，按游戏目录 `versions` 里的版本挑选 mods 目录 |
 | 音乐 | 网易云 / QQ 音乐页签，内嵌播放与歌词（使用非官方接口，见下方说明） |
+| 反馈 | 崩溃弹窗与设置页可一键生成脱敏议题报告（令牌 / 用户名路径自动打码），跳转 GitHub 议题表单 |
 
 ## 微软正版登录
 
@@ -48,8 +49,8 @@ python main.py
 
 **本项目不在本地编译，全部由 GitHub Actions 在云端构建**，避免「谁的机器上能跑」这类问题。
 
-- 推送到 `main`：自动跑源码检查 + 打包，产物以 Artifact 形式保留 14 天
-- 打标签 `v1.8.5`：校验标签与 `core/config.py` 的 `VERSION` 一致后自动建 Release 并上传 exe 与 sha256
+- 推送到 `main`：自动跑代码检查（ruff / 模块导入 / 文档与编码）、冒烟测试与打包，产物以 Artifact 形式保留 14 天
+- 打标签 `v0.2.0`：校验标签与 `core/config.py` 的 `VERSION`、CHANGELOG 章节一致后，自动建 Release（说明取自 CHANGELOG）并上传 exe 与 sha256，发布后自动同步 `server/version.json` 回 `main`
 
 发布一个版本的完整流程见 [CONTRIBUTING.md](CONTRIBUTING.md#发版流程)。
 
@@ -70,6 +71,7 @@ JiaMCL/
 │  ├─ launch.py         组装启动命令并拉起游戏
 │  ├─ auth.py           离线 / 微软令牌链
 │  ├─ authlib.py        authlib-injector 第三方登录
+│  ├─ issue.py          议题提交：报告拼装与脱敏
 │  ├─ mods.py           Modrinth 搜索与下载
 │  ├─ netplay.py        e4mc 联机
 │  ├─ music*.py / qqmusic.py / netease.py   音乐页数据

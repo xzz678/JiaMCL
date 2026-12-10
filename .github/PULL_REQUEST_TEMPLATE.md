@@ -18,6 +18,7 @@
 
 ## 自测情况
 
+- [ ] `ruff check .` 与 `python tools/test_issue.py` 通过
 - [ ] 本地 `python main.py` 能正常启动
 - [ ] 改动的功能实机验证过（贴截图或说明）
 - [ ] 不涉及 `dist/`、`build/`、`*.exe` 等产物
