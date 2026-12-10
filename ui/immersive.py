@@ -4,16 +4,15 @@
 """
 from PySide6.QtCore import (QEasingCurve, QEvent, QPropertyAnimation, QRectF,
                             Qt, QTimer)
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QScrollArea,
-                               QSizePolicy, QSlider, QVBoxLayout, QWidget)
+                               QSlider, QVBoxLayout, QWidget)
 
 try:
     from PySide6.QtMultimedia import QMediaPlayer
 except Exception:
     QMediaPlayer = None
 
-from . import theme as _theme
 from .theme import PRIMARY, icon_button, make_icon
 
 

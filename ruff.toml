@@ -1,0 +1,11 @@
+# Ruff 代码检查配置：只挡「真错误」（未定义名、未定义变量、语法错误、
+# f-string 错误、可哈希比较等），风格类问题（引号、换行、排序）不进 CI。
+# 范围只限打进 exe 的代码：tools/ 是一次性开发脚本，server/ 是站点 PHP。
+line-length = 100
+target-version = "py312"
+extend-exclude = ["tools", "server", "assets", "dist", "build"]
+
+[lint]
+select = ["E4", "E7", "E9", "F"]
+# F401：界面模块里保留少量整包导入（历史习惯，后续逐个清）
+ignore = ["F401"]

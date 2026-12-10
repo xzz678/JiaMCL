@@ -49,6 +49,7 @@ tools/         开发期一次性脚本，不参与打包，也不要 import 进
 | `ai.py` | AI 助手 | 走 pollinations.ai 公开接口 |
 | `update.py` | 从自建站拉 `version.json` 比对版本 | 字段约定见 server/README.md |
 | `crash.py` | 崩溃捕获与上报 | 产物落 `%TEMP%` 与 logs |
+| `issue.py` | 议题提交：拼装报告、令牌/用户名脱敏、生成 GitHub 表单链接 | 纯逻辑无 Qt；测试在 `tools/test_issue.py` |
 
 ### ui/ 关键模块
 
@@ -60,6 +61,7 @@ tools/         开发期一次性脚本，不参与打包，也不要 import 进
 | `instance_page.py` | 实例（整合包）页 | 26KB |
 | `music_native.py` | 沉浸式播放页 | 30KB |
 | `theme.py` | QSS 与配色 | 改主题只动这里 |
+| `issue_dialog.py` | 「提交议题」对话框（报告预览 / 复制 / 跳转表单） | 崩溃弹窗与设置页共用；配套 `core/issue.py` |
 | `immersive.py` | 灵动视效 / 光斑 | 1.8.5 光斑加强在这里 |
 | `workers.py` | 后台任务封装（QThread） | 网络请求一律走这里，别在主线程发 |
 
@@ -101,16 +103,18 @@ tools/         开发期一次性脚本，不参与打包，也不要 import 进
 
 **从 1.8.5 起不在本地编译。** 全部由 `.github/workflows/build.yml` 在 `windows-latest` 上跑。
 
-- `push` 到 `main` / 提 PR：源码检查 + 打包，产物作为 Artifact 保留 14 天
-- 打 `v1.8.5` 这类标签：先校验 `tag == core/config.py 的 VERSION`，再自动创建 Release，上传 `JiaMCL-1.8.5.exe` 与 `.sha256`
+- `push` 到 `main` / 提 PR：代码检查（ruff + compileall + core/ui 导入 + 冒烟测试 + 文档检查）+ 打包，产物作为 Artifact 保留 14 天
+- 打 `v1.8.5` 这类标签：先校验 `tag == core/config.py 的 VERSION`，再校验 CHANGELOG 有对应章节，自动创建 Release（说明取自 CHANGELOG），上传 `JiaMCL-1.8.5.exe` 与 `.sha256`，最后自动把 `server/version.json` 同步提交回 `main`
 
 **版本号要同步的三处**（漏一处就会出现「文件名 1.8.4、界面显示 1.8.5」）：
 
 1. `core/config.py` → `VERSION = "x.y.z"`（唯一来源，CI 读这里）
 2. `main.py` → `SetCurrentProcessExplicitAppUserModelID("JiaMCL.x.y.z")`（影响任务栏图标分组）
-3. `server/version.json` → `version` / `url`（决定老用户能不能收到更新提示）
+3. `server/version.json` → `version` / `url`（决定老用户能不能收到更新提示；**打标签发布后 CI 会自动提交这一处**，不用手动改，但要盯一眼那次 bot 提交）
 
 历史的 `tools/bump_1xx.py` 就是为同步这三处写的一次性脚本，**新版本不要再写这类脚本**，CI 已经接管。
+
+本地提交前自查一条命令：`ruff check . && python tools/test_issue.py && python tools/ci_docs.py`（ruff 装在 requirements-dev.txt）。
 
 ---
 

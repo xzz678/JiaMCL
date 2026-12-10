@@ -12,7 +12,7 @@ import zipfile
 from pathlib import Path
 
 from . import net
-from .config import DATA_DIR, JAVA_DIR
+from .config import JAVA_DIR
 
 CREATE_NO_WINDOW = 0x08000000
 IS_WIN = os.name == "nt"
@@ -63,7 +63,7 @@ def probe_java(exe) -> dict:
         )
         text = (out.stdout or "") + (out.stderr or "")
         major = parse_major(text)
-        first_line = next((l.strip() for l in text.splitlines() if l.strip()), "")
+        first_line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
         if major:
             return {"exe": exe, "major": major, "version": first_line}
     except Exception:

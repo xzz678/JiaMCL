@@ -5,10 +5,10 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QPushButton,
-                               QSizePolicy, QTextBrowser, QVBoxLayout, QWidget)
+                               QTextBrowser, QVBoxLayout, QWidget)
 
 from core import mods as mods_api
-from .theme import (BORDER, CARD, INK, MUTED, PRIMARY, PRIMARY_DARK,
+from .theme import (BORDER, CARD, INK, PRIMARY_DARK,
                     PRIMARY_SOFT, Badge, HLine, icon_button, label)
 from .workers import run_job
 

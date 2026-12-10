@@ -1,12 +1,11 @@
 """「添加已有文件夹」对话框（PCL 风格）。"""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QLabel,
-                               QPushButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QPushButton, QVBoxLayout)
 
 from core import gamedir
 from core.config import cfg
 
-from .theme import Badge, Card, HLine, icon_button, label, make_icon
+from .theme import Badge, Card, label, make_icon
 
 
 class GameDirDialog(QDialog):

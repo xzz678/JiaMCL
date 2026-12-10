@@ -3,19 +3,18 @@ import os
 import shutil
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog,
                                QHBoxLayout, QLabel, QLineEdit, QProgressBar,
                                QPlainTextEdit, QPushButton, QScrollArea,
                                QVBoxLayout, QWidget)
 
 from core.plat import open_path
-from core import install, instances, java as java_api, loaders, meta
+from core import install, instances, loaders
 from core.config import DATA_DIR, cfg
-from core.net import human_size
 
-from .theme import (PRIMARY, PRIMARY_DARK, PRIMARY_SOFT, Avatar, Badge, Card,
-                    HLine, icon_button, label, make_icon)
+from .theme import (CARD, PRIMARY_DARK, PRIMARY_SOFT, Badge,
+                    Card, icon_button, label, make_icon)
 from .workers import log_to, progress_to, run_job
 
 LOADER_NAMES = ["原版", "Fabric", "Quilt", "Forge", "NeoForge"]
@@ -707,7 +706,6 @@ class EditInstanceDialog(QDialog):
         job.signals.done.connect(self._add_loader_versions)
 
     def _add_loader_versions(self, vers):
-        cur = self.loader_ver.currentData() or ""
         seen = {self.loader_ver.itemData(i) for i in range(self.loader_ver.count())}
         for v in (vers or [])[:40]:
             if v not in seen:

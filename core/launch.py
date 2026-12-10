@@ -3,7 +3,6 @@ import hashlib
 import json
 import os
 import subprocess
-import threading as _threading
 import threading
 import uuid
 from pathlib import Path

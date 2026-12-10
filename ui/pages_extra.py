@@ -862,7 +862,6 @@ class OnlinePage(QWidget):
             return
 
         # 默认选中和当前实例名字对得上的那个版本
-        target = None
         from core import instances
 
         cur = instances.current() or {}
@@ -969,7 +968,6 @@ class OnlinePage(QWidget):
         for ld in order:
             rows = sorted(groups[ld], key=lambda v: v.get("date") or "", reverse=True)
             self.e4_mod_ver.addItem("—— %s（%d 个版本）——" % (ld.upper(), len(rows)), None)
-            hi = self.e4_mod_ver.count() - 1
             for f in rows:
                 text = "%s ｜ MC %s ｜ %s ｜ %s" % (
                     f.get("version_number") or "-", self._fmt_mc(f.get("game_versions")),

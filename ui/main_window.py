@@ -2,11 +2,11 @@
 import os
 import sys
 
-from PySide6.QtCore import (QEasingCurve, QPoint, QPointF, QPropertyAnimation, Qt,
+from PySide6.QtCore import (QEasingCurve, QPointF, QPropertyAnimation, Qt,
                             QTimer)
 from PySide6.QtGui import (QColor, QLinearGradient, QPainter, QPainterPath,
-                           QPixmap, QRadialGradient)
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout,
+                           QPixmap)
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout,
                                QGraphicsOpacityEffect, QLabel, QPushButton,
                                QStackedWidget, QVBoxLayout, QWidget)
 
@@ -14,12 +14,12 @@ from core import meta
 from core.plat import IS_MAC
 from core.config import APP_TITLE, VERSION, cfg
 
-from .pages import DownloadPage, HomePage, ModsPage, SettingsPage
+from .pages import DownloadPage, HomePage, SettingsPage
 from .pages_extra import ContentPage, OnlinePage, SkinPage
 from .instance_page import InstancePage
 from .music_native import NativeQQPage
 from . import theme as _theme
-from .theme import (BORDER, INK, MUTED, PAGE_BG, PRIMARY, PRIMARY_DARK, Avatar,
+from .theme import (PAGE_BG, PRIMARY, PRIMARY_DARK, Avatar,
                     Card, make_icon, with_shadow)
 from .workers import run_job
 

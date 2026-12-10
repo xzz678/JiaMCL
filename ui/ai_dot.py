@@ -2,7 +2,7 @@
 import os
 
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QColor, QCursor, QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QWidget
 
 
@@ -65,7 +65,7 @@ class AIDot(QWidget):
 
     def mouseReleaseEvent(self, event):  # noqa: N802
         if event.button() == Qt.LeftButton:
-            press, self._press = self._press, None
+            self._press = None
             if not self._moved:
                 self.win.open_ai()
             event.accept()

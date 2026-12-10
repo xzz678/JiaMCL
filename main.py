@@ -1,5 +1,4 @@
 """JiaMCL 启动器入口。"""
-import json
 import os
 import sys
 

@@ -1,7 +1,5 @@
 """版本安装流水线：客户端 jar、libraries、natives、assets、日志配置、Java 保障。"""
 import json
-import os
-import re
 import shutil
 import zipfile
 from pathlib import Path

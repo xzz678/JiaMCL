@@ -1,6 +1,5 @@
 """全局配置与路径。"""
 import json
-import os
 from pathlib import Path
 
 from .plat import app_support_dir, home_minecraft_dir

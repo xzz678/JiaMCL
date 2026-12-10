@@ -185,8 +185,8 @@ def merge_version(parent: dict, child: dict) -> dict:
             continue
         out[k] = v
     child_libs = child.get("libraries") or []
-    child_names = {l.get("name") for l in child_libs if l.get("name")}
-    libs = [l for l in (parent.get("libraries") or []) if l.get("name") not in child_names]
+    child_names = {lib.get("name") for lib in child_libs if lib.get("name")}
+    libs = [lib for lib in (parent.get("libraries") or []) if lib.get("name") not in child_names]
     libs.extend(child_libs)
     out["libraries"] = libs
 

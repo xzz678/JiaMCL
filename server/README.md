@@ -18,7 +18,7 @@
 1. 把 `version.json` 上传到站点根，浏览器访问 `https://你的域名/version.json` 能看到 JSON 就算成。
 2. 启动器里：设置 → 服务器与服务 → 服务器地址 填 `https://你的域名`，保存。
 3. 之后每次启动 2 秒后自动比对；`version` 比当前大就弹「发现新版本」。点稍后会记住，不重复弹同一个版本。
-4. 发新版时只改 `version.json` 里的 `version / notes / url` 就行，不用重启任何服务。
+4. 发新版时只改 `version.json` 里的 `version / notes / url` 就行，不用重启任何服务。仓库里这份由 CI 在 Release 发出后自动提交（`tools/ci_sync_version.py`），部署时拉最新即可。
 
 字段说明：
 

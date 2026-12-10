@@ -1,11 +1,11 @@
 """模组加载器：Fabric / Quilt / Forge / NeoForge / OptiFine。"""
-import json
 import subprocess
 import urllib.request
 from pathlib import Path
 
-from . import install, meta
+from . import meta
 from .config import cfg
+from .install import install_version
 from .net import get_json
 
 QUILT = "https://meta.quiltmc.org/v3"
@@ -41,7 +41,7 @@ def install_fabric(mc_version: str, loader: str = "", on_progress=None, on_log=N
     log(f"[Fabric] 安装 {mc_version} + loader {loader}")
     profile = meta.fabric_profile(mc_version, loader)
     vid = profile.get("id") or f"fabric-loader-{loader}-{mc_version}"
-    install.install_version(vid, on_progress=on_progress, on_log=on_log,
+    install_version(vid, on_progress=on_progress, on_log=on_log,
                             use_mirror=bool(cfg.get("use_mirror", True)), vj=profile)
     return vid
 
@@ -68,7 +68,7 @@ def install_quilt(mc_version: str, loader: str = "", on_progress=None, on_log=No
     log(f"[Quilt] 安装 {mc_version} + loader {loader}")
     profile = get_json(f"{QUILT}/versions/loader/{mc_version}/{loader}/profile/json")
     vid = profile.get("id") or f"quilt-loader-{loader}-{mc_version}"
-    install.install_version(vid, on_progress=on_progress, on_log=on_log,
+    install_version(vid, on_progress=on_progress, on_log=on_log,
                             use_mirror=bool(cfg.get("use_mirror", True)), vj=profile)
     return vid
 

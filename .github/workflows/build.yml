@@ -1,4 +1,4 @@
-name: Build
+name: CI
 
 on:
   push:
@@ -9,17 +9,19 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   PYTHON_VERSION: '3.12'
+  RUFF_VERSION: '0.17.7'
+  PYSIDE_VERSION: '6.12.1'
 
 jobs:
-  # ---------------------------------------------------------------- 源码检查
+  # ---------------------------------------------------------------- 代码检查 + 测试
   check:
-    name: 源码检查
-    runs-on: windows-latest
+    name: 代码检查与测试（Linux）
+    runs-on: ubuntu-latest
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
@@ -33,18 +35,57 @@ jobs:
             requirements.txt
             requirements-dev.txt
 
-      - name: 安装运行期依赖
-        run: python -m pip install --upgrade pip -r requirements.txt
+      - name: Ruff 静态检查
+        run: |
+          python -m pip install --upgrade pip ruff==${{ env.RUFF_VERSION }}
+          ruff check .
 
       - name: 语法编译检查
         run: python -m compileall -q core ui main.py
 
-      - name: 基础导入检查
+      - name: 基础导入检查（core）
         env:
           PYTHONIOENCODING: utf-8
         run: |
           python -c "import core.config as c; print('VERSION =', c.VERSION)"
-          python -c "import core.update, core.meta, core.java, core.mods; print('core ok')"
+          python -c "import core.update, core.meta, core.java, core.mods, core.auth, core.loaders, core.issue; print('core ok')"
+
+      - name: UI 模块导入检查（离屏 Qt）
+        env:
+          PYTHONIOENCODING: utf-8
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m pip install -r requirements.txt
+          python - <<'EOF'
+          import importlib, pkgutil, sys
+          import ui
+          bad = []
+          for m in pkgutil.iter_modules(ui.__path__):
+              if m.name.startswith("_"):
+                  continue
+              try:
+                  importlib.import_module("ui." + m.name)
+              except Exception as e:
+                  bad.append((m.name, repr(e)))
+          for name, err in bad:
+              print(f"UI 导入失败：{name}: {err}")
+          sys.exit(1 if bad else 0)
+          EOF
+
+      - name: 核心冒烟测试
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python tools/test_issue.py
+
+      - name: 文档检查（打标签时严格模式）
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            python tools/ci_docs.py --strict
+          else
+            python tools/ci_docs.py
+          fi
 
   # ---------------------------------------------------------------- 云端打包
   build:
@@ -180,6 +221,12 @@ jobs:
           }
           Write-Host "标签与版本号一致：$tag"
 
+      - name: 生成发布说明（严格校验 CHANGELOG）
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python tools/ci_release_notes.py '${{ steps.ver.outputs.version }}' --out release_notes.md --require
+
       - name: 发布 Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -195,7 +242,21 @@ jobs:
           draft: false
           # 版本号里带 -beta / -rc 之类后缀时自动勾选「预发布版」
           prerelease: ${{ contains(github.ref_name, '-') }}
-          body: |
-            本产物由 GitHub Actions 云端构建，已使用固定代码签名证书签名（SHA256）。
-            自签名证书未经公共 CA 信任，首次运行 Windows 仍可能提示「未知发布者」，属预期行为。
-            安装前可用 `certutil -hashfile JiaMCL-${{ steps.ver.outputs.version }}.exe SHA256` 与附件 `.sha256` 核对。
+          body_path: release_notes.md
+
+      # 发布后自动同步 server/version.json 并提交回 main，
+      # 老用户的「检查更新」才会提示新版本（原来靠手动改，容易忘）。
+      - name: 同步 server/version.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          python tools/ci_sync_version.py '${{ steps.ver.outputs.version }}' \
+            'https://github.com/xzz678/JiaMCL/releases/download/${{ github.ref_name }}/JiaMCL-${{ steps.ver.outputs.version }}.exe'
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add server/version.json
+          git diff --cached --quiet && echo 'version.json 无变化，跳过提交' && exit 0
+          git commit -m "chore(release): 同步 server/version.json 至 ${{ steps.ver.outputs.version }}"
+          git push origin HEAD:main
+        shell: bash

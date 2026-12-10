@@ -1,6 +1,4 @@
 """游戏目录管理：识别并添加已有的 .minecraft 文件夹（类似 PCL 的「添加现有文件夹」）。"""
-import json
-import re
 from pathlib import Path
 
 from .config import cfg

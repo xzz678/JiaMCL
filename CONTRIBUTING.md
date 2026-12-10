@@ -46,7 +46,8 @@ docs(handover): 补充 1.8.4 版本号不一致说明
 
 ## Issue 规范
 
-- 提 Issue 前先用关键词搜一下有没有重复
+- 应用内入口优先：崩溃弹窗「提交议题」或「设置 → 关于 → 问题反馈」，会自动生成脱敏报告（版本 / 系统 / 账号类型 / 日志尾部，令牌与用户名路径自动打码）并跳转到对应表单
+- 手动提 Issue 前先用关键词搜一下有没有重复
 - 选对模板：`Bug 报告` / `功能建议`，两者都不合适的选空白（已关闭，请选模板）
 - Bug 报告必须包含：版本号（界面左下角或设置页可见）、Windows 版本、复现步骤、报错截图或日志
 - 日志位置：`%APPDATA%\JiaMCL\logs\`
@@ -85,7 +86,7 @@ git push origin v1.8.6
 #    校验失败会直接红，说明第 2 步漏改了
 ```
 
-发布后同步 `server/version.json`，老用户才会收到更新提示：
+发布后同步 `server/version.json`，老用户才会收到更新提示。**这一步 CI 已自动化**：Release 发出后，Actions 会用 `tools/ci_sync_version.py` 从 CHANGELOG 取 notes 更新 `version` / `url` / `notes`，并以 `github-actions[bot]` 名义提交回 `main`，盯一眼那次提交即可。本地手动改时格式如下：
 
 ```json
 {
@@ -121,6 +122,7 @@ git push origin v1.8.6
 
 ## 代码约定
 
+- 提交前本地自查：`ruff check . && python tools/test_issue.py && python tools/ci_docs.py`（CI 上同款，配置在 `ruff.toml`，只挡真错误不卡风格）
 - 网络请求一律放 `ui/workers.py` 的后台任务里，不要在 UI 线程直接 `urlopen`
 - `core/` 不 import PySide6，保持可测试
 - 新增配置项要写进 `core/config.py` 的 `DEFAULTS`，老用户升级时才不会 KeyError

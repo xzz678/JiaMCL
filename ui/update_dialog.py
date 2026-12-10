@@ -5,7 +5,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QPushButton,
                                QVBoxLayout)
 
-from .theme import PRIMARY_DARK, label, make_icon
+from .theme import label, make_icon
 
 
 class UpdateDialog(QDialog):

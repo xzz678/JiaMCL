@@ -7,7 +7,6 @@ import urllib.request
 
 from .plat import open_path
 
-from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
 
 from . import instances
@@ -139,7 +138,6 @@ def list_shots(limit: int = 60) -> list:
 
 
 def open_shot(path: str) -> None:
-    import os
     try:
         open_path(path)
     except Exception:
@@ -147,7 +145,6 @@ def open_shot(path: str) -> None:
 
 
 def open_shot_dir() -> str:
-    import os
     d = shot_dir()
     try:
         open_path(d)
