@@ -77,7 +77,7 @@ jobs:
         shell: pwsh
         run: |
           $src = Get-Content -LiteralPath 'core/config.py' -Raw -Encoding UTF8
-          if ($src -match 'VERSION\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"') {
+          if ($src -match 'VERSION\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z\.\-]+)?)"') {
             $v = $Matches[1]
           } else {
             throw 'core/config.py 中未找到 VERSION = "x.y.z"'
@@ -90,7 +90,7 @@ jobs:
           PYTHONIOENCODING: utf-8
         run: pyinstaller --noconfirm --clean JiaMCL.spec
 
-      - name: 重命名、校验体积、生成 SHA256
+      - name: 重命名并校验体积
         id: pack
         shell: pwsh
         run: |
@@ -104,11 +104,51 @@ jobs:
           Write-Host "产物大小：$mb MB"
           if ($mb -lt 30) { throw "产物异常，仅 $mb MB，疑似打包不完整" }
 
+          "file=$dst" >> $env:GITHUB_OUTPUT
+
+      # ------------------------------------------------ 固定证书签名
+      - name: 导入固定签名证书
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.CODE_SIGN_PFX_BASE64 }}
+          PFX_PASS: ${{ secrets.CODE_SIGN_PASSWORD }}
+        run: |
+          if (-not $env:PFX_B64) { throw '缺少仓库 Secret：CODE_SIGN_PFX_BASE64，无法签名' }
+          if (-not $env:PFX_PASS) { throw '缺少仓库 Secret：CODE_SIGN_PASSWORD，无法签名' }
+          $pfx = Join-Path $env:RUNNER_TEMP 'jiamcl-codesign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_B64))
+          $sec = ConvertTo-SecureString -String $env:PFX_PASS -AsPlainText -Force
+          $c = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $sec
+          Write-Host "已导入证书：$($c.Thumbprint) / $($c.Subject)"
+          "证书有效期至：$($c.NotAfter)"
+
+      - name: 签名 exe
+        shell: pwsh
+        env:
+          PFX_PASS: ${{ secrets.CODE_SIGN_PASSWORD }}
+        run: |
+          $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+                      Where-Object { $_.FullName -match '\\x64\\signtool\.exe$' } |
+                      Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw '未找到 signtool.exe（Windows SDK）' }
+          Write-Host "使用 $($signtool.FullName)"
+
+          $file = Resolve-Path '${{ steps.pack.outputs.file }}'
+          $pfx = Join-Path $env:RUNNER_TEMP 'jiamcl-codesign.pfx'
+
+          & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f $pfx /p $env:PFX_PASS $file
+          if ($LASTEXITCODE -ne 0) { throw "签名失败，退出码 $LASTEXITCODE" }
+
+          & $signtool.FullName verify /pa /v $file
+          if ($LASTEXITCODE -ne 0) { throw "签名校验未通过" }
+
+      - name: 生成 SHA256
+        shell: pwsh
+        run: |
+          $dst = '${{ steps.pack.outputs.file }}'
           $hash = (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash.ToLower()
           "$hash  $dst" | Out-File -LiteralPath "$dst.sha256" -Encoding ascii
           Write-Host "SHA256：$hash"
-
-          "file=$dst" >> $env:GITHUB_OUTPUT
 
       - name: 上传构建产物
         uses: actions/upload-artifact@v4
@@ -145,4 +185,9 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: true
           draft: false
-          prerelease: false
+          # 版本号里带 -beta / -rc 之类后缀时自动勾选「预发布版」
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          body: |
+            本产物由 GitHub Actions 云端构建，已使用固定代码签名证书签名（SHA256）。
+            自签名证书未经公共 CA 信任，首次运行 Windows 仍可能提示「未知发布者」，属预期行为。
+            安装前可用 `certutil -hashfile JiaMCL-${{ steps.ver.outputs.version }}.exe SHA256` 与附件 `.sha256` 核对。

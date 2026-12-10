@@ -1,6 +1,6 @@
 {
-  "version": "1.8.7",
-  "notes": "修：改过名的版本（如 Roooooo）读 clientVersion 识别真实 MC 版本（26.2）；老版本落到 mods 目录",
-  "url": "http://m.jiamc.cc:35164/JiaMCL-1.8.7.exe",
+  "version": "0.1.0-beta",
+  "notes": "JiaMCL 首个公开预发布版（Pre-release）。\n1. 云端构建 + 固定证书签名\n2. 功能与 1.8.7 一致，版本号重新起算\n3. 预发布版可能存在问题，稳定版请继续用 1.8.x",
+  "url": "https://github.com/xzz678/JiaMCL/releases/download/v0.1.0-beta/JiaMCL-0.1.0-beta.exe",
   "force": false
 }

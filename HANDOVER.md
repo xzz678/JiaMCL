@@ -1,7 +1,7 @@
 # 交接日志
 
 > 面向接手这个仓库的人。目标：读完这一份，就能改代码、能发版、知道哪些地方一碰就炸。
-> 最后更新：2026-12-10（对应 v1.8.7）
+> 最后更新：2026-12-10（对应 v0.1.0-beta：仓库首个预发布版，版本号自 1.8.x 重新起算）
 
 ---
 
@@ -111,6 +111,16 @@ tools/         开发期一次性脚本，不参与打包，也不要 import 进
 3. `server/version.json` → `version` / `url`（决定老用户能不能收到更新提示）
 
 历史的 `tools/bump_1xx.py` 就是为同步这三处写的一次性脚本，**新版本不要再写这类脚本**，CI 已经接管。
+
+---
+
+### 代码签名
+
+- 固定证书：自签名 Code Signing 证书，主体 CN=JiaMCL (xzz678), O=JiaMC, C=CN，RSA 3072 / SHA256，有效期至 2036-12-10
+- 私钥不进仓库：.pfx 的 Base64 存在仓库 Secret CODE_SIGN_PFX_BASE64，口令存在 CODE_SIGN_PASSWORD
+- CI 打包后执行 signtool sign /fd SHA256 /tr http://timestamp.digicert.com，再 signtool verify /pa，签名任何一步失败直接断构建
+- 自签名证书不被公共 CA 信任，Windows 仍会提示「未知发布者」；要消除提示必须换成 OV/EV 商业代码签名证书并替换 Secret
+- 更换证书会改变签名主体，老版本签名与新版不再一致，玩家需要重新信任
 
 ---
 

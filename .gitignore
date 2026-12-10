@@ -28,3 +28,8 @@ crash_frames/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ---- 签名私钥（绝不入库）----
+*.pfx
+*.p12
+*.key

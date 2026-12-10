@@ -7,7 +7,7 @@ from .plat import app_support_dir, home_minecraft_dir
 
 APP_NAME = "JiaMCL"
 APP_TITLE = "JiaMCL"
-VERSION = "1.8.7"
+VERSION = "0.1.0-beta"
 
 # 内置官方服务端地址：玩家不需要手动填写
 DEFAULT_SERVER_BASE = "http://m.jiamc.cc:35164/jiamc"
