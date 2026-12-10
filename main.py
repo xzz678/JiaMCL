@@ -26,7 +26,7 @@ def main():
                 except Exception:
                     ctypes.windll.user32.SetProcessDPIAware()
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-                "JiaMCL.0.1.0-beta"
+                "JiaMCL.0.2.0"
             )
         except Exception:
             pass
