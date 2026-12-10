@@ -1,0 +1,249 @@
+"""QQ 音乐在线播放：内嵌官方网页，扫码登录后直接在线听歌。
+
+登录信息（Cookie）持久化在本地数据目录，下次打开免登录。
+打包里没有 WebEngine 时退回「用浏览器打开」。
+"""
+from PySide6.QtCore import QTimer, Qt, QUrl
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QVBoxLayout,
+                               QWidget, QStackedWidget)
+
+from core.config import DATA_DIR
+from core.plat import open_path
+
+from .theme import (Badge, Card, PRIMARY_DARK, icon_button, label, make_icon)
+
+HOME_URL = "https://y.qq.com/n/ryqq/toplist/26"
+BROWSER_URL = "https://y.qq.com/"
+
+try:
+    from PySide6.QtWebEngineCore import (QWebEnginePage, QWebEngineProfile,
+                                         QWebEngineSettings)
+    from PySide6.QtWebEngineWidgets import QWebEngineView
+
+    HAS_WEB = True
+except Exception:
+    HAS_WEB = False
+
+# 登录成功的判定：QQ 音乐网页版登录后会写入这些 Cookie 之一
+LOGIN_COOKIES = ("qqmusic_key", "qm_keyst", "qqmusic_uin")
+
+# 在页面上找「登录」入口点一下，弹出扫码框；找不到就交给用户自己点
+CLICK_LOGIN_JS = """
+(function(){
+  var sels = ['.top_login__link', '.mod_login__link', '#loginBtn',
+              'a[href*="login"]', '.yqq_login', '.btn_login'];
+  for (var i=0;i<sels.length;i++){
+    var el = document.querySelector(sels[i]);
+    if (el) { el.click(); return 'ok'; }
+  }
+  return 'no';
+})();
+"""
+
+
+class QQMusicPage(QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.view = None
+        self.profile = None
+        self._logged = False
+        self._cookie_names = set()
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
+
+        bar = Card()
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(16, 10, 12, 10)
+        bl.setSpacing(8)
+        bl.addWidget(label("QQ 音乐", "H2"))
+        self.state_badge = Badge("未登录", "gray")
+        bl.addWidget(self.state_badge)
+        self.hint = label("点「扫码登录」，用手机 QQ / QQ 音乐扫二维码", "MutedSm")
+        bl.addWidget(self.hint)
+        bl.addStretch(1)
+
+        self.login_btn = QPushButton("  扫码登录")
+        self.login_btn.setObjectName("Primary")
+        self.login_btn.setIcon(make_icon("user", "#FFFFFF", 15))
+        self.login_btn.setCursor(Qt.PointingHandCursor)
+        self.login_btn.clicked.connect(self.start_login)
+        bl.addWidget(self.login_btn)
+
+        self.reload_btn = icon_button("refresh", PRIMARY_DARK, 16, "  重新加载", "Ghost")
+        self.reload_btn.clicked.connect(self.reload)
+        bl.addWidget(self.reload_btn)
+
+        self.browser_btn = icon_button("globe", PRIMARY_DARK, 16, "  浏览器打开", "Ghost")
+        self.browser_btn.clicked.connect(self.open_browser)
+        bl.addWidget(self.browser_btn)
+
+        self.logout_btn = QPushButton("退出登录")
+        self.logout_btn.setObjectName("Ghost")
+        self.logout_btn.setCursor(Qt.PointingHandCursor)
+        self.logout_btn.clicked.connect(self.logout)
+        self.logout_btn.setEnabled(False)
+        bl.addWidget(self.logout_btn)
+        lay.addWidget(bar)
+
+        self.stack = QStackedWidget()
+        lay.addWidget(self.stack, 1)
+        if HAS_WEB:
+            self._build_web()
+        else:
+            self._build_fallback()
+
+    # ------------------------------------------------------------ 内嵌网页
+    def _build_web(self):
+        web_dir = DATA_DIR / "qqmusic_web"
+        try:
+            web_dir.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+
+        self.profile = QWebEngineProfile("jiamc_qqmusic", self)
+        try:
+            self.profile.setPersistentStoragePath(str(web_dir))
+            self.profile.setCachePath(str(web_dir / "cache"))
+            self.profile.setPersistentCookiesPolicy(
+                QWebEngineProfile.ForcePersistentCookies)
+        except Exception:
+            pass
+
+        self.view = QWebEngineView()
+        page = QWebEnginePage(self.profile, self.view)
+        self.view.setPage(page)
+        try:
+            st = page.settings()
+            st.setAttribute(QWebEngineSettings.PlaybackRequiresUserGesture, False)
+            st.setAttribute(QWebEngineSettings.FullScreenSupportEnabled, True)
+            st.setAttribute(QWebEngineSettings.ScrollAnimatorEnabled, True)
+        except Exception:
+            pass
+
+        self.view.loadFinished.connect(self._on_load_finished)
+        self.profile.cookieStore().cookieAdded.connect(self._on_cookie)
+
+        holder = Card(radius=12)
+        hl = QVBoxLayout(holder)
+        hl.setContentsMargins(1, 1, 1, 1)
+        hl.addWidget(self.view)
+        self.stack.addWidget(holder)
+
+        self.view.setUrl(QUrl(HOME_URL))
+        # 启动时先读一次 Cookie，判断上次是否还登着
+        QTimer.singleShot(600, self._probe_cookies)
+
+    def _build_fallback(self):
+        box = Card()
+        vl = QVBoxLayout(box)
+        vl.setContentsMargins(28, 28, 28, 28)
+        vl.setSpacing(12)
+        vl.addWidget(label("这个版本的打包没带内嵌浏览器", "H2"))
+        vl.addWidget(label(
+            "可以直接用系统浏览器打开 QQ 音乐，登录后一样能在线听歌；"
+            "浮标里的本地音乐不受影响。", "Muted", wrap=True))
+        b = QPushButton("  用浏览器打开 QQ 音乐")
+        b.setObjectName("Primary")
+        b.clicked.connect(self.open_browser)
+        b.setCursor(Qt.PointingHandCursor)
+        b.setFixedWidth(220)
+        vl.addWidget(b)
+        vl.addStretch(1)
+        self.stack.addWidget(box)
+        self.login_btn.setEnabled(False)
+        self.logout_btn.setVisible(False)
+
+    # ------------------------------------------------------------ 登录状态
+    def _on_cookie(self, cookie):
+        try:
+            raw = cookie.name()
+            name = bytes(raw).decode("utf-8", "ignore") if not isinstance(raw, str) else raw
+        except Exception:
+            name = ""
+        if name:
+            self._cookie_names.add(name)
+            if name in LOGIN_COOKIES:
+                self._apply_login(True)
+
+    def _probe_cookies(self):
+        if self.view is None:
+            return
+        self.view.page().runJavaScript("document.cookie;", self._on_cookie_js)
+
+    def _on_cookie_js(self, text):
+        names = set()
+        for part in str(text or "").split(";"):
+            k = part.split("=")[0].strip()
+            if k:
+                names.add(k)
+        self._cookie_names |= names
+        self._apply_login(bool(names & set(LOGIN_COOKIES)))
+
+    def _apply_login(self, logged):
+        if logged == self._logged:
+            return
+        self._logged = logged
+        self.state_badge.setText("已登录" if logged else "未登录")
+        self.state_badge.set_kind("green" if logged else "gray")
+        self.logout_btn.setEnabled(logged)
+        self.hint.setText("已登录，直接在网页里听歌 / 搜索" if logged
+                          else "点「扫码登录」，用手机 QQ / QQ 音乐扫二维码")
+        if logged:
+            self.win.show_toast("QQ 音乐已登录", "现在可以在网页里直接听歌了", seconds=4)
+
+    # ------------------------------------------------------------ 操作
+    def start_login(self):
+        if self.view is None:
+            self.open_browser()
+            return
+        self.view.setFocus()
+        self.view.page().runJavaScript(CLICK_LOGIN_JS, self._after_click_login)
+        self.win.show_toast("扫码登录", "二维码没弹出来的话，点页面右上角「登录」", seconds=6)
+
+    def _after_click_login(self, result):
+        if str(result).strip() == "no":
+            self.win.show_toast("请手动登录", "点网页右上角「登录」按钮调出二维码", seconds=6)
+
+    def reload(self):
+        if self.view is not None:
+            self.view.reload()
+            QTimer.singleShot(500, self._probe_cookies)
+
+    def open_browser(self):
+        try:
+            open_path(BROWSER_URL)
+        except Exception:
+            self.win.show_toast("打不开浏览器", BROWSER_URL, seconds=5)
+
+    def logout(self):
+        if self.profile is None:
+            return
+        try:
+            self.profile.cookieStore().deleteAllCookies()
+        except Exception:
+            pass
+        self._cookie_names.clear()
+        self._apply_login(False)
+        self.win.show_toast("已退出 QQ 音乐", "登录信息已清除", seconds=4)
+        if self.view is not None:
+            self.view.setUrl(QUrl(HOME_URL))
+
+    # ------------------------------------------------------------ 回调
+    def _on_load_finished(self, ok):
+        if ok:
+            self._probe_cookies()
+
+    def refresh(self):
+        # 第一次进页面才真正加载，避免启动就联网
+        if self.view is None:
+            return
+        if self.view.url().isEmpty():
+            self.view.setUrl(QUrl(HOME_URL))
+
+    def retheme(self):
+        self.update()
+        for w in self.findChildren(Card):
+            w.update()

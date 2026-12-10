@@ -1,0 +1,148 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: '3.12'
+
+jobs:
+  # ---------------------------------------------------------------- 源码检查
+  check:
+    name: 源码检查
+    runs-on: windows-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: 安装运行期依赖
+        run: python -m pip install --upgrade pip -r requirements.txt
+
+      - name: 语法编译检查
+        run: python -m compileall -q core ui main.py
+
+      - name: 基础导入检查
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          python -c "import core.config as c; print('VERSION =', c.VERSION)"
+          python -c "import core.update, core.meta, core.java, core.mods; print('core ok')"
+
+  # ---------------------------------------------------------------- 云端打包
+  build:
+    name: 云端打包（Windows x64）
+    needs: check
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      file: ${{ steps.pack.outputs.file }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: 安装打包依赖
+        run: python -m pip install --upgrade pip -r requirements-dev.txt
+
+      - name: 读取版本号（唯一来源 core/config.py）
+        id: ver
+        shell: pwsh
+        run: |
+          $src = Get-Content -LiteralPath 'core/config.py' -Raw -Encoding UTF8
+          if ($src -match 'VERSION\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"') {
+            $v = $Matches[1]
+          } else {
+            throw 'core/config.py 中未找到 VERSION = "x.y.z"'
+          }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "版本号：$v"
+
+      - name: PyInstaller 打包
+        env:
+          PYTHONIOENCODING: utf-8
+        run: pyinstaller --noconfirm --clean JiaMCL.spec
+
+      - name: 重命名、校验体积、生成 SHA256
+        id: pack
+        shell: pwsh
+        run: |
+          $ver = '${{ steps.ver.outputs.version }}'
+          $src = 'dist/JiaMCL.exe'
+          $dst = "JiaMCL-$ver.exe"
+          if (-not (Test-Path -LiteralPath $src)) { throw "打包失败：没有生成 $src" }
+          Copy-Item -LiteralPath $src -Destination $dst -Force
+
+          $mb = [math]::Round((Get-Item -LiteralPath $dst).Length / 1MB, 1)
+          Write-Host "产物大小：$mb MB"
+          if ($mb -lt 30) { throw "产物异常，仅 $mb MB，疑似打包不完整" }
+
+          $hash = (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash.ToLower()
+          "$hash  $dst" | Out-File -LiteralPath "$dst.sha256" -Encoding ascii
+          Write-Host "SHA256：$hash"
+
+          "file=$dst" >> $env:GITHUB_OUTPUT
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: JiaMCL-${{ steps.ver.outputs.version }}
+          path: |
+            JiaMCL-${{ steps.ver.outputs.version }}.exe
+            JiaMCL-${{ steps.ver.outputs.version }}.exe.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      # ------------------------------------------------ 发布（仅打标签时触发）
+      - name: 校验标签与版本号一致
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tag = '${{ github.ref_name }}'.TrimStart('v')
+          $ver = '${{ steps.ver.outputs.version }}'
+          if ($tag -ne $ver) {
+            throw "标签 $tag 与 core/config.py 的 VERSION $ver 不一致：请先改版本号再打标签"
+          }
+          Write-Host "标签与版本号一致：$tag"
+
+      - name: 发布 Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: JiaMCL ${{ steps.ver.outputs.version }}
+          files: |
+            JiaMCL-${{ steps.ver.outputs.version }}.exe
+            JiaMCL-${{ steps.ver.outputs.version }}.exe.sha256
+            LICENSE
+            THIRD_PARTY_LICENSES.md
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false

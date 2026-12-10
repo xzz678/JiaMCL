@@ -1,0 +1,4 @@
+# 运行期依赖（本地运行 python main.py 只需要这些）
+PySide6==6.12.1
+qrcode[pil]>=7.4
+pillow>=10.0

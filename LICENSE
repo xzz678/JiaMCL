@@ -1,0 +1,30 @@
+MIT License
+
+Copyright (c) 2026 JiaMC / xzz678
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+本许可证仅覆盖本仓库中包含的 JiaMCL 自身源代码。
+
+第三方组件（Qt for Python / PySide6、Qt 6、Shiboken6、qrcode、Pillow、
+PyInstaller 等）遵循其各自的许可证，详见 THIRD_PARTY_LICENSES.md。
+JiaMCL 不包含、也不分发任何 Minecraft 游戏本体文件；Minecraft 相关文件
+均由启动器在用户本机按官方地址下载，其版权归 Mojang Studios / Microsoft 所有。

@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 下载最新版本
+    url: https://github.com/xzz678/JiaMCL/releases/latest
+    about: 先确认你用的是最新版，很多问题在新版已修复
+  - name: 更新日志
+    url: https://github.com/xzz678/JiaMCL/blob/main/CHANGELOG.md
+    about: 看看这个版本改了什么
+  - name: 交接日志 / 常见坑
+    url: https://github.com/xzz678/JiaMCL/blob/main/HANDOVER.md
+    about: 已知问题与排查思路

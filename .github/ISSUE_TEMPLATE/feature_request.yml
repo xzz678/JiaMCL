@@ -1,0 +1,49 @@
+name: 功能建议
+description: 想要新功能，或者觉得现有交互哪里别扭
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        说清楚「你在什么场景下需要它」，比说「加个功能」有用得多。
+  - type: textarea
+    id: scene
+    attributes:
+      label: 使用场景
+      description: 你在做什么事情的时候发现不方便
+      placeholder: 我有 5 个整合包实例，每次启动都要翻列表找，想按最近使用排序
+    validations:
+      required: true
+  - type: textarea
+    id: expect
+    attributes:
+      label: 期望的效果
+      placeholder: 实例列表顶部加一个「最近启动」排序选项
+    validations:
+      required: true
+  - type: textarea
+    id: alternative
+    attributes:
+      label: 现在怎么凑合的
+      placeholder: 手动记住名字，用搜索框找
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及模块
+      multiple: true
+      options:
+        - 启动 / 安装
+        - 版本下载
+        - Java
+        - 模组
+        - 账号登录
+        - 联机
+        - 音乐
+        - 界面 / 主题
+        - 设置
+        - 其他
+    validations:
+      required: false

@@ -1,0 +1,111 @@
+# 贡献与协作规范
+
+## 分支与提交
+
+- 主分支 `main`，始终保持可构建、可发布
+- 功能改动走 `feat/xxx`，修 bug 走 `fix/xxx`，文档走 `docs/xxx`
+- 合并方式用 **Squash merge**，保证 `main` 上一条提交对应一件事
+
+### 提交信息格式
+
+采用 Conventional Commits，一句话说清「做了什么」，不要写「update」「修改一下」。
+
+```
+<type>(<scope>): <subject>
+```
+
+| type | 用于 |
+| --- | --- |
+| `feat` | 新功能（用户能感知） |
+| `fix` | 修 bug |
+| `perf` | 性能、体积、启动速度 |
+| `refactor` | 不改行为的重构 |
+| `ui` | 仅界面 / 样式调整 |
+| `build` | 打包配置、spec、依赖版本 |
+| `ci` | GitHub Actions |
+| `docs` | 文档 |
+| `chore` | 杂项 |
+
+`scope` 用模块名：`launch`、`auth`、`mods`、`music`、`theme`、`pages` 等。
+
+示例：
+
+```
+feat(netplay): e4mc 按实例版本选择 mods 目录
+fix(auth): 微软登录令牌续期失败导致 401
+perf(build): 关闭 UPX 避免 CI 空跑压缩
+docs(handover): 补充 1.8.4 版本号不一致说明
+```
+
+### 不要提交的东西
+
+`.gitignore` 已经拦住：`dist/`、`build/`、`*.exe`、`*.log`、`__pycache__/`、`crash_frames/`。
+**不要把本地打出来的 exe 提交到仓库**，也不要上传到 Release——Release 只认 CI 产物。
+
+---
+
+## Issue 规范
+
+- 提 Issue 前先用关键词搜一下有没有重复
+- 选对模板：`Bug 报告` / `功能建议`，两者都不合适的选空白（已关闭，请选模板）
+- Bug 报告必须包含：版本号（界面左下角或设置页可见）、Windows 版本、复现步骤、报错截图或日志
+- 日志位置：`%APPDATA%\JiaMCL\logs\`
+- 涉及启动失败的，附上 `logs/latest.log` 与崩溃弹窗内容
+
+一个 Issue 只讲一件事。混在一起的会被要求拆开。
+
+---
+
+## 发版流程
+
+云端构建，本地不参与。
+
+```powershell
+# 1. 确认工作区干净，在 main 上
+git checkout main
+git pull
+
+# 2. 改版本号（三处都要改！）
+#    core/config.py  ->  VERSION = "1.8.6"
+#    main.py         ->  SetCurrentProcessExplicitAppUserModelID("JiaMCL.1.8.6")
+#    CHANGELOG.md    ->  新增 [1.8.6] - YYYY-MM-DD 小节
+
+# 3. 提交并推送
+git add -A
+git commit -m "chore(release): 1.8.6"
+git push origin main
+
+# 4. 等 main 上 Build 变绿（Artifact 能下到 JiaMCL-1.8.6.exe）
+
+# 5. 打标签触发发布
+git tag v1.8.6
+git push origin v1.8.6
+
+# 6. CI 会校验 tag == VERSION，然后自动建 Release 并上传 exe + sha256
+#    校验失败会直接红，说明第 2 步漏改了
+```
+
+发布后同步 `server/version.json`，老用户才会收到更新提示：
+
+```json
+{
+  "version": "1.8.6",
+  "notes": "1. xxx\n2. xxx",
+  "url": "https://github.com/xzz678/JiaMCL/releases/download/v1.8.6/JiaMCL-1.8.6.exe",
+  "force": false
+}
+```
+
+### 回滚
+
+产物有问题就删 Release 与 tag，改完重新走一遍。**不要**手动往 Release 里传本地 exe。
+
+---
+
+## 代码约定
+
+- 网络请求一律放 `ui/workers.py` 的后台任务里，不要在 UI 线程直接 `urlopen`
+- `core/` 不 import PySide6，保持可测试
+- 新增配置项要写进 `core/config.py` 的 `DEFAULTS`，老用户升级时才不会 KeyError
+- 字符串一律 UTF-8 保存。历史上有文件被按 GBK 读写过一次，留下了乱码注释，别再犯
+- 改 `core/launch.py` 或 `core/install.py` 后必须实机启动一次验证，CI 只能保证打得出来，保不了能进游戏

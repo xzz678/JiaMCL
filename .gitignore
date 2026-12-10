@@ -1,0 +1,30 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# ---- PyInstaller 构建产物（一律走 GitHub Releases，不进版本库）----
+build/
+dist/
+*.spec.bak
+
+# ---- 历史 exe / 压缩包 ----
+JiaMCL-*.exe
+JiaMCL-*.zip
+SakuraLauncher*.exe
+
+# ---- 运行期日志与调试残留 ----
+run_out.txt
+run_err.txt
+*.log
+crash_frames/
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

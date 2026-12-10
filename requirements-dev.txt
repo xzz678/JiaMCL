@@ -1,0 +1,3 @@
+# 打包 / 发布所需（CI 使用，也可用于本地核对）
+-r requirements.txt
+pyinstaller==6.22.3

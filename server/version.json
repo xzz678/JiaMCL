@@ -1,0 +1,6 @@
+{
+  "version": "1.8.7",
+  "notes": "修：改过名的版本（如 Roooooo）读 clientVersion 识别真实 MC 版本（26.2）；老版本落到 mods 目录",
+  "url": "http://m.jiamc.cc:35164/JiaMCL-1.8.7.exe",
+  "force": false
+}
