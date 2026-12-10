@@ -18,6 +18,27 @@
 
 ---
 
+## [1.8.7] - 2026-12-10
+
+### 修复
+
+- 改过名的版本（如 `Roooooo`）现在读取 `clientVersion` 识别真实 MC 版本（26.2）；识别不到的老版本回落到 `mods` 目录
+
+### 工程
+
+- 仓库接入 GitHub Actions，首次云端构建产出 `JiaMCL-1.8.7.exe`（65.9 MB），本地不再产出发布用 exe
+
+---
+
+## [1.8.6] - 2026-12-10
+
+### 说明
+
+- 内部迭代版本，无结构化记录
+- 自该版本起，界面内「不分发游戏文件」提示与 `version.json` 更新提示均指向同一份版本号
+
+---
+
 ## [1.8.5] - 2026-12-10
 
 ### 变更
@@ -32,6 +53,8 @@
 - 新增 README / CHANGELOG / HANDOVER / THIRD_PARTY_LICENSES / CONTRIBUTING
 - 新增 Issue 模板与 PR 模板，规范提交信息
 - 新增 `build.yml`：push 出 Artifact，打 tag `v*` 自动发布 Release 并附 SHA256
+
+> 注：`1.8.5` 在 GitHub 上未单独发 Release，直接并入 `1.8.7` 的发布节奏。
 
 ---
 

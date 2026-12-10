@@ -876,6 +876,17 @@ class OnlinePage(QWidget):
                     idx = i
                     break
         if idx < 0:
+            cur_ver = str(cur.get("version") or "").strip()
+            for i, v in enumerate(vs):
+                if cur_ver and v["mc"] == cur_ver:
+                    idx = i
+                    break
+        if idx < 0:
+            for i, v in enumerate(vs):
+                if v["loader"]:
+                    idx = i
+                    break
+        if idx < 0:
             idx = 0
         self.e4_ver.setCurrentIndex(idx)
         self.e4_ver.blockSignals(False)
