@@ -3,7 +3,7 @@ import datetime
 import os
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
@@ -16,7 +16,6 @@ from core import mods as mods_api
 from core import skin as skin_api
 from core import sysinfo
 from core.config import DEFAULT_SERVER_BASE, VERSION, cfg
-from core.net import human_size
 
 from .theme import (BORDER, MUTED, PRIMARY, PRIMARY_DARK, PRIMARY_SOFT, Avatar,
                     Badge, Card, GradientCard, HLine, icon_button, label,
@@ -1499,6 +1498,14 @@ class SettingsPage(QWidget):
         av.addWidget(label(f"JiaMCL v{VERSION} · 不分发任何 Minecraft 游戏文件", "MutedSm"))
         arow = QHBoxLayout()
         arow.setSpacing(10)
+        fb = QPushButton("  问题反馈")
+        fb.setObjectName("Ghost")
+        fb.setIcon(make_icon("issue", PRIMARY_DARK, 15))
+        fb.setCursor(Qt.PointingHandCursor)
+        fb.setMinimumHeight(36)
+        fb.setToolTip("遇到 Bug 或想提建议，在这里提交 GitHub 议题")
+        fb.clicked.connect(self.open_feedback)
+        arow.addWidget(fb)
         site = QPushButton("  访问 JiaMCL 官网")
         site.setObjectName("Primary")
         site.setIcon(make_icon("globe", "#FFFFFF", 16))
@@ -1759,6 +1766,11 @@ class SettingsPage(QWidget):
         from PySide6.QtGui import QDesktopServices
         QDesktopServices.openUrl(QUrl(self.WEBSITE))
         self.win.show_toast("已打开官网", self.WEBSITE, seconds=4)
+
+    def open_feedback(self):
+        """应用内提交议题（GitHub Issue）。"""
+        from .issue_dialog import IssueDialog
+        IssueDialog(self.win).exec()
 
     def browse_dir(self):
         path = QFileDialog.getExistingDirectory(self, "选择游戏目录", str(cfg.game_dir))

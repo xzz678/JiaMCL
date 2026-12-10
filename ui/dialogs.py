@@ -1,14 +1,13 @@
 """账号切换与崩溃分析弹窗。"""
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import (QDialog, QHBoxLayout, QInputDialog, QLabel,
-                               QPushButton, QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QDialog, QHBoxLayout, QInputDialog, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
-from core import accounts, auth, crash
+from core import accounts, crash
 from core.config import cfg
 from core.launch import offline_uuid
 
-from .theme import CARD, Badge, Card, HLine, icon_button, label, make_icon
+from .theme import CARD, Badge, Card, icon_button, label, make_icon
 
 
 class AccountDialog(QDialog):
@@ -242,6 +241,12 @@ class CrashDialog(QDialog):
 
         row = QHBoxLayout()
         row.setSpacing(8)
+        issue = QPushButton("  提交议题")
+        issue.setObjectName("Ghost")
+        issue.setIcon(make_icon("issue", "#E9558A", 15))
+        issue.setCursor(Qt.PointingHandCursor)
+        issue.clicked.connect(self.submit_issue)
+        row.addWidget(issue)
         copy = QPushButton("复制摘要")
         copy.setObjectName("Ghost")
         copy.clicked.connect(self.copy_text)
@@ -257,6 +262,12 @@ class CrashDialog(QDialog):
         close.clicked.connect(self.accept)
         row.addWidget(close)
         lay.addLayout(row)
+
+    def submit_issue(self):
+        """把崩溃摘要带进「提交议题」对话框。"""
+        from .issue_dialog import IssueDialog
+        IssueDialog(self.win, kind="bug",
+                    crash_items=self.summary.get("items") or []).exec()
 
     def copy_text(self):
         lines = ["游戏崩溃分析"]

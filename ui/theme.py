@@ -4,7 +4,6 @@
 配色通过 set_theme() 切换，样式表按当前配色重新生成。
 """
 import math
-import os
 
 from PySide6.QtCore import QPointF, QRectF, QTimer, Qt
 from PySide6.QtGui import (QColor, QFont, QIcon, QImage, QLinearGradient, QRadialGradient,
@@ -99,7 +98,7 @@ def build_qss(p=None) -> str:
     c = p or _CURRENT
     primary, dark, light = c["primary"], c["primary_dark"], c["primary_light"]
     soft, ink, muted = c["primary_soft"], c["ink"], c["muted"]
-    border, page_bg, card = c["border"], c["page_bg"], c["card"]
+    border, card = c["border"], c["card"]
     hover = QColor(primary).lighter(108).name()
     faint = QColor(primary).lighter(178).name()
     base = f"""
@@ -578,6 +577,12 @@ def make_icon(name: str, color: str = None, size: int = 20) -> QIcon:
         p.drawArc(QRectF(s * 0.2, s * 0.2, s * 0.6, s * 0.6), 60 * 16, 280 * 16)
         p.drawLine(QPointF(s * 0.45, s * 0.12), QPointF(s * 0.74, s * 0.19))
         p.drawLine(QPointF(s * 0.74, s * 0.19), QPointF(s * 0.76, s * 0.46))
+    elif name == "issue":
+        # GitHub 议题：圆圈 + 中心点
+        p.drawEllipse(QRectF(s * 0.18, s * 0.18, s * 0.64, s * 0.64))
+        p.setBrush(QColor(color))
+        p.setPen(Qt.NoPen)
+        p.drawEllipse(QPointF(c, c), s * 0.11, s * 0.11)
     elif name == "ai":
         # 四角星 + 小点，代表 AI
         p.drawLine(QPointF(c, s * 0.16), QPointF(c, s * 0.54))
