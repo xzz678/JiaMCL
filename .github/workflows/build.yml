@@ -122,6 +122,14 @@ jobs:
           Write-Host "已导入证书：$($c.Thumbprint) / $($c.Subject)"
           "证书有效期至：$($c.NotAfter)"
 
+          # 自签名证书的根不在系统信任库，verify /pa 会判定链不受信任。
+          # 仅在本次 runner 内把它装进受信任根与受信任发布者，用于本地校验。
+          $cer = Join-Path $env:RUNNER_TEMP 'jiamcl-codesign.cer'
+          $c | Export-Certificate -FilePath $cer -Type CERT | Out-Null
+          Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+          Write-Host '已将证书装入本次 runner 的受信任根'
+
       - name: 签名 exe
         shell: pwsh
         env:
