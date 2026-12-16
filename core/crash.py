@@ -1,4 +1,5 @@
 """崩溃/异常日志分析：把常见 Java 报错翻译成中文建议。"""
+import os
 import re
 import time
 from pathlib import Path

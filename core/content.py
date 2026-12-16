@@ -166,6 +166,7 @@ def shader_support() -> dict:
 
 
 def open_folder(kind: str) -> str:
+    import os
     d = dir_for(kind)
     try:
         open_path(d)

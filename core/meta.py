@@ -14,6 +14,14 @@ MIRROR_CLIENT = "https://bmclapi2.bangbang93.com/version/{id}/client"
 FABRIC_LOADERS = "https://meta.fabricmc.net/v2/versions/loader/{mc}"
 FABRIC_PROFILE = "https://meta.fabricmc.net/v2/versions/loader/{mc}/{loader}/profile/json"
 
+FORGE_PROMOS = "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json"
+FORGE_MAVEN = "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml"
+FORGE_INSTALLER = ("https://maven.minecraftforge.net/net/minecraftforge/forge/"
+                   "{mc}-{ver}/forge-{mc}-{ver}-installer.jar")
+NEOFORGE_META = "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml"
+NEOFORGE_INSTALLER = ("https://maven.neoforged.net/releases/net/neoforged/neoforge/"
+                      "{ver}/neoforge-{ver}-installer.jar")
+
 def _os_info():
     import platform
     if platform.system() == "Darwin":
@@ -185,8 +193,8 @@ def merge_version(parent: dict, child: dict) -> dict:
             continue
         out[k] = v
     child_libs = child.get("libraries") or []
-    child_names = {lib.get("name") for lib in child_libs if lib.get("name")}
-    libs = [lib for lib in (parent.get("libraries") or []) if lib.get("name") not in child_names]
+    child_names = {l.get("name") for l in child_libs if l.get("name")}
+    libs = [l for l in (parent.get("libraries") or []) if l.get("name") not in child_names]
     libs.extend(child_libs)
     out["libraries"] = libs
 
@@ -253,3 +261,60 @@ def fabric_profile(mc_version: str, loader_version: str = None) -> dict:
 
 def normalize_version_id(vid: str) -> str:
     return (vid or "").strip()
+
+
+# ---------------- Forge / NeoForge ----------------
+
+def forge_versions(mc_version: str) -> list:
+    """该 MC 版本可用的 Forge 版本；先查 promotions，超时再退回 maven 元数据。"""
+    out = []
+    try:
+        data = net.get_json(FORGE_PROMOS, timeout=10)
+        promos = data.get("promos") or {}
+        rec = promos.get(f"{mc_version}-recommended")
+        latest = promos.get(f"{mc_version}-latest")
+        if rec:
+            out.append(rec)
+        if latest and latest not in out:
+            out.append(latest)
+        if out:
+            return out
+    except Exception:
+        pass
+    try:
+        text = net.http_get(FORGE_MAVEN, timeout=25).decode("utf-8", "ignore")
+    except Exception:
+        return out
+    prefix = mc_version + "-"
+    vers = []
+    for m in re.finditer(r"<version>([^<]+)</version>", text):
+        v = m.group(1).strip()
+        if v.startswith(prefix):
+            vers.append(v[len(prefix):])
+
+    def key(v):
+        return [int(x) for x in re.findall(r"\d+", v)] or [0]
+    vers.sort(key=key)
+    return vers[-1:] + [v for v in vers[:-1][::-1][:3]]
+
+
+def neoforge_versions(mc_version: str) -> list:
+    """NeoForge 版本号规则：1.20.4 → 20.4.x，1.21.1 → 21.1.x。"""
+    try:
+        text = net.http_get(NEOFORGE_META, timeout=25).decode("utf-8", "ignore")
+    except Exception:
+        return []
+    prefix = mc_version[2:] if mc_version.startswith("1.") else mc_version
+    if "." not in prefix:
+        prefix = prefix + ".0"
+    out = []
+    for m in re.finditer(r"<version>([^<]+)</version>", text):
+        v = m.group(1).strip()
+        base = v.split("-")[0]
+        if base.startswith(prefix + "."):
+            out.append(base)
+    vers = []
+    for v in out:
+        if v not in vers:
+            vers.append(v)
+    return vers[-4:][::-1]

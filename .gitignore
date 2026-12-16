@@ -33,3 +33,5 @@ desktop.ini
 *.pfx
 *.p12
 *.key
+\n# ---- 中转服务密钥（只提交 .example）----
+server/relay/relay_config.json

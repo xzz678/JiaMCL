@@ -1,14 +1,15 @@
 """全局配置与路径。"""
 import json
+import os
 from pathlib import Path
 
 from .plat import app_support_dir, home_minecraft_dir
 
 APP_NAME = "JiaMCL"
 APP_TITLE = "JiaMCL"
-VERSION = "0.2.0"
+VERSION = "1.8.43"
 
-# 内置官方服务端地址：玩家不需要手动填写
+# 内置官方服务端地址：玩家不需要手动填服务器
 DEFAULT_SERVER_BASE = "http://m.jiamc.cc:35164/jiamc"
 
 
@@ -28,7 +29,7 @@ for _d in (JAVA_DIR, META_DIR, LOG_DIR):
 
 DEFAULT_GAME_DIR = home_minecraft_dir()
 
-# 浠庢棫鍚嶅瓧杩佺Щ閰嶇疆锛圫akuraLauncher -> JiaMCL锛?
+# 兼容旧配置：把 SakuraLauncher 的配置搬过来
 _OLD_CONFIG = DATA_DIR.parent / "SakuraLauncher" / "config.json"
 if not CONFIG_FILE.exists() and _OLD_CONFIG.exists():
     try:
@@ -37,6 +38,7 @@ if not CONFIG_FILE.exists() and _OLD_CONFIG.exists():
         pass
 
 DEFAULTS = {
+    "minimal_home": False,
     "username": "Steve",
     "memory_mb": 4096,
     "game_dir": DEFAULT_GAME_DIR,
@@ -47,14 +49,20 @@ DEFAULTS = {
     "ms_client_id": "",
     "theme": "sakura",
     "glass": False,
-        "glass_blobs": True,
+    "glass_blobs": True,
     "account": {},
     "music_enabled": False,
     "music_dir": "",
+    "memory_optimize": False,
     "music_volume": 70,
     "server_base": DEFAULT_SERVER_BASE,
     "site_account": {},
     "update_skip": "",
+    "wallpaper": "",
+    "relay_host": "t6.sjcmc.cn",
+    "relay_signal_port": 35175,
+    "relay_channel_port": 35104,
+    "relay_secret": "1234567890",
 }
 
 
@@ -72,7 +80,7 @@ class Config(dict):
                         self[k] = v
         except Exception:
             pass
-        # 老配置里是空值（或玩家清空过），一律回落到内置官方地址
+        # 旧配置里可能是空值（或玩家清空过），一律回落到内置官方地址
         if not str(self.get("server_base") or "").strip():
             self["server_base"] = DEFAULT_SERVER_BASE
 
@@ -92,3 +100,6 @@ class Config(dict):
 
 
 cfg = Config()
+
+
+

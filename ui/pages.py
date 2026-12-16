@@ -3,10 +3,10 @@ import datetime
 import os
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout,
-                               QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
+                               QHBoxLayout, QLabel, QLineEdit, QMenu, QPlainTextEdit,
                                QProgressBar, QPushButton, QScrollArea, QSlider,
                                QSizePolicy, QVBoxLayout, QWidget)
 
@@ -16,10 +16,11 @@ from core import mods as mods_api
 from core import skin as skin_api
 from core import sysinfo
 from core.config import DEFAULT_SERVER_BASE, VERSION, cfg
+from core.net import human_size
 
 from .theme import (BORDER, MUTED, PRIMARY, PRIMARY_DARK, PRIMARY_SOFT, Avatar,
-                    Badge, Card, GradientCard, HLine, icon_button, label,
-                    make_icon, theme_names)
+                    Badge, Card, GradientCard, HLine, add_press_bounce,
+                    icon_button, label, make_icon, theme_names)
 from . import theme as _theme
 from .music import ROOT_DIR_NAME, default_music_dir
 from .workers import log_to, progress_to, run_job
@@ -99,179 +100,104 @@ class HomePage(QWidget):
     def __init__(self, win):
         super().__init__()
         self.win = win
-        root = QHBoxLayout(self)
+        root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(16)
+        root.setSpacing(12)
 
-        left = QVBoxLayout()
-        left.setSpacing(16)
-        right = QVBoxLayout()
-        right.setSpacing(16)
-        root.addLayout(left, 13)
-        root.addLayout(right, 8)
+        # 居中英雄区：头像 → 昵称 → 启动按钮 → 版本
+        center = QVBoxLayout()
+        center.setAlignment(Qt.AlignHCenter)
+        center.setSpacing(12)
+        self.avatar = Avatar("S", 84)
+        center.addWidget(self.avatar, 0, Qt.AlignHCenter)
 
-        # Hero
-        self.hero = GradientCard()
-        self.hero.setMinimumHeight(172)
-        hv = QVBoxLayout(self.hero)
-        hv.setContentsMargins(28, 24, 28, 22)
-        hv.setSpacing(6)
+        self.name_label = QLabel("Steve")
+        self.name_label.setStyleSheet("color:#FFFFFF; font-size:20px; font-weight:700;")
+        center.addWidget(self.name_label, 0, Qt.AlignHCenter)
 
-        self.greet = QLabel("你好")
-        self.greet.setStyleSheet("color:#1F2937; font-size:21px; font-weight:700;")
-        self.hint = QLabel("挑一个版本，点一下就能进入方块世界")
-        self.hint.setStyleSheet("color:#8B95A3; font-size:12.5px;")
-        hv.addWidget(self.greet)
-        hv.addWidget(self.hint)
-        hv.addStretch(1)
+        self.mode_label = QLabel("离线模式")
+        self.mode_label.setStyleSheet("color:rgba(255,255,255,170); font-size:12px;")
+        center.addWidget(self.mode_label, 0, Qt.AlignHCenter)
 
-        row = QHBoxLayout()
-        row.setSpacing(10)
-        self.version_combo = QComboBox()
-        self.version_combo.setMinimumWidth(210)
-        self.version_combo.setFixedHeight(46)
-        self.version_combo.setStyleSheet(
-            "QComboBox{background:#FFFFFF; border:1px solid #E3E8EF; border-radius:10px;"
-            "padding:0 14px; color:#1F2937; font-weight:600; font-size:13px;}"
-            "QComboBox::drop-down{border:none; width:26px;}"
-        )
+        center.addSpacing(12)
         self.launch_btn = QPushButton("启动游戏")
         self.launch_btn.setCursor(Qt.PointingHandCursor)
-        self.launch_btn.setFixedHeight(46)
-        self.launch_btn.setMinimumWidth(170)
+        self.launch_btn.setFixedHeight(48)
+        self.launch_btn.setMinimumWidth(220)
         self.launch_btn.setStyleSheet(self._launch_qss())
-        self.launch_btn.clicked.connect(self.on_launch)
-        self.kill_btn = QPushButton("关闭游戏")
-        self.kill_btn.setCursor(Qt.PointingHandCursor)
-        self.kill_btn.setFixedHeight(46)
-        self.kill_btn.setMinimumWidth(96)
-        self.kill_btn.setVisible(False)
-        self.kill_btn.setStyleSheet(self._kill_qss())
-        self.kill_btn.clicked.connect(self.kill_game)
-        row.addWidget(self.version_combo)
-        row.addWidget(self.launch_btn)
-        row.addWidget(self.kill_btn)
-        row.addStretch(1)
-        hv.addLayout(row)
+        add_press_bounce(self.launch_btn)
+        self._running = False
+        self.launch_btn.clicked.connect(self._on_action)
+        center.addWidget(self.launch_btn, 0, Qt.AlignHCenter)
+
+        self.version_label = QLabel("")
+        self.version_label.setStyleSheet("color:rgba(255,255,255,180); font-size:12.5px;")
+        center.addWidget(self.version_label, 0, Qt.AlignHCenter)
+
+        root.addStretch(1)
+        root.addLayout(center)
+        root.addStretch(1)
+
+        # 隐藏的版本下拉（启动逻辑仍用它选版本）
+        self.version_combo = QComboBox()
+        self.version_combo.setFocusPolicy(Qt.NoFocus)
+        self.version_combo.hide()
+        root.addWidget(self.version_combo)
 
         self.bar = QProgressBar()
         self.bar.setFixedHeight(8)
         self.bar.setVisible(False)
         self.bar.setStyleSheet(self._bar_qss())
         self.status = QLabel("")
-        self.status.setStyleSheet("color:#8B95A3; font-size:11.5px;")
-        hv.addWidget(self.bar)
-        hv.addWidget(self.status)
-        left.addWidget(self.hero)
+        self.status.setStyleSheet("color:rgba(255,255,255,180); font-size:11.5px;")
+        root.addWidget(self.status)
 
-        # 日志
-        logcard = Card()
-        lv = QVBoxLayout(logcard)
-        lv.setContentsMargins(18, 14, 18, 16)
-        lv.setSpacing(10)
-        head = QHBoxLayout()
-        head.addWidget(label("运行日志", "H2"))
-        head.addStretch(1)
-        clear = QPushButton("清空")
-        clear.setObjectName("Soft")
-        clear.setCursor(Qt.PointingHandCursor)
-        clear.clicked.connect(lambda: self.log_view.clear())
-        head.addWidget(clear)
-        lv.addLayout(head)
-        self.log_view = QPlainTextEdit()
-        self.log_view.setObjectName("Log")
-        self.log_view.setReadOnly(True)
-        self.log_view.setMinimumHeight(160)
-        self.log_view.setPlaceholderText("这里会显示安装与启动的实时日志…")
-        lv.addWidget(self.log_view)
-        left.addWidget(logcard, 1)
+        # 保留给账号方法引用的隐藏按钮
+        self.switch_btn = QPushButton()
+        self.switch_btn.hide()
+        self.login_btn = QPushButton()
+        self.login_btn.hide()
 
-        # 右栏：账户
-        acc = Card()
-        av = QHBoxLayout(acc)
-        av.setContentsMargins(18, 16, 18, 16)
-        av.setSpacing(12)
-        self.avatar = Avatar("S", 46)
-        av.addWidget(self.avatar)
-        info = QVBoxLayout()
-        info.setSpacing(2)
-        self.name_label = label("Steve", "H2")
-        self.mode_label = label("离线模式", "MutedSm")
-        info.addWidget(self.name_label)
-        info.addWidget(self.mode_label)
-        av.addLayout(info)
-        av.addStretch(1)
-        self.switch_btn = QPushButton("切换")
-        self.switch_btn.setObjectName("Soft")
-        self.switch_btn.setFixedWidth(52)
-        self.switch_btn.setCursor(Qt.PointingHandCursor)
-        self.switch_btn.setToolTip("多账号管理与切换")
-        self.switch_btn.clicked.connect(self.open_accounts)
-        av.addWidget(self.switch_btn)
-        self.login_btn = QPushButton("微软登录")
-        self.login_btn.setObjectName("Ghost")
-        self.login_btn.setCursor(Qt.PointingHandCursor)
-        self.login_btn.clicked.connect(self.on_account_click)
-        av.addWidget(self.login_btn)
-        right.addWidget(acc)
+        # 左下版本卡（点击进入版本选择）
+        bottom = QHBoxLayout()
+        bottom.setContentsMargins(0, 0, 0, 0)
+        self.ver_card = QFrame()
+        self.ver_card.setCursor(Qt.PointingHandCursor)
+        self.ver_card.setToolTip("点击选择本地已安装版本")
+        self.ver_card.setStyleSheet(
+            "QFrame{background:rgba(10,18,28,120); border-radius:18px;}")
+        ver_card = self.ver_card
+        vl = QHBoxLayout(ver_card)
+        vl.setContentsMargins(14, 10, 14, 10)
+        vl.setSpacing(10)
+        self.ver_icon = QLabel()
+        self.ver_icon.setFixedSize(30, 30)
+        self.ver_icon.setAlignment(Qt.AlignCenter)
+        self.ver_icon.setPixmap(make_icon("mods", "#FFFFFF", 18).pixmap(24, 24))
+        vbox = QVBoxLayout()
+        vbox.setSpacing(0)
+        self.ver_card_title = QLabel("26.2")
+        self.ver_card_title.setStyleSheet("color:#FFFFFF; font-size:13px; font-weight:600;")
+        self.ver_card_sub = QLabel("26.2")
+        self.ver_card_sub.setStyleSheet("color:rgba(255,255,255,150); font-size:10.5px;")
+        vbox.addWidget(self.ver_card_title)
+        vbox.addWidget(self.ver_card_sub)
+        vl.addWidget(self.ver_icon)
+        vl.addLayout(vbox)
+        bottom.addWidget(ver_card)
+        bottom.addStretch(1)
+        root.addLayout(bottom)
+        self.ver_card.installEventFilter(self)
 
-        # 右栏：运行环境
-        env = Card()
-        ev = QVBoxLayout(env)
-        ev.setContentsMargins(18, 16, 18, 18)
-        ev.setSpacing(14)
-        ev.addWidget(label("运行环境", "H2"))
-        self.row_versions = self._stat_row(ev, "已安装版本", "0")
-        self.row_java = self._stat_row(ev, "Java", "未检测")
-        self.row_mem = self._stat_row(ev, "分配内存", "4 GB")
-        self.row_cpu = self._stat_row(ev, "CPU 占用", "—")
-        self.row_ram = self._stat_row(ev, "内存占用", "—")
-        ev.addWidget(HLine())
-        open_dir = QPushButton("  打开游戏目录")
-        open_dir.setObjectName("Ghost")
-        open_dir.setIcon(make_icon("folder", PRIMARY_DARK, 16))
-        open_dir.setCursor(Qt.PointingHandCursor)
-        open_dir.clicked.connect(lambda: self._open_dir())
-        ev.addWidget(open_dir)
-        right.addWidget(env)
-
-        # 右栏：快捷入口
-        quick = Card()
-        qv = QVBoxLayout(quick)
-        qv.setContentsMargins(18, 16, 18, 18)
-        qv.setSpacing(9)
-        qv.addWidget(label("快捷入口", "H2"))
-        for text, icon, page in (("下载新版本", "download", 2),
-                                 ("浏览模组", "mods", 3),
-                                 ("QQ 音乐", "music", 4),
-                                 ("管理 Java", "java", 7)):
-            b = QPushButton("  " + text)
-            b.setObjectName("Ghost")
-            b.setIcon(make_icon(icon, PRIMARY_DARK, 16))
-            b.setCursor(Qt.PointingHandCursor)
-            b.clicked.connect(lambda _=False, p=page: self.win.goto_page(p))
-            qv.addWidget(b)
-        right.addWidget(quick)
-        right.addStretch(1)
+        # 首页所有文字标签：禁止鼠标选中 / 禁止抢焦点，避免未操作就出现框选高亮
+        for lb in (self.name_label, self.mode_label, self.version_label,
+                   self.ver_card_title, self.ver_card_sub):
+            lb.setTextInteractionFlags(Qt.NoTextInteraction)
+            lb.setFocusPolicy(Qt.NoFocus)
+        self.ver_card.setFocusPolicy(Qt.NoFocus)
 
         self._proc = None
         self.refresh()
-
-    def _stat_row(self, layout, name, value):
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        row.addWidget(label(name, "Muted"))
-        row.addStretch(1)
-        val = label(value, "H3")
-        row.addWidget(val)
-        layout.addLayout(row)
-        return val
-
-    def _open_dir(self):
-        try:
-            open_path(cfg.game_dir)
-        except Exception:
-            pass
 
     # ---------------- 账号 ----------------
     def refresh_account(self):
@@ -350,14 +276,44 @@ class HomePage(QWidget):
             self.refresh()
 
     def append_log(self, text):
-        self.log_view.appendPlainText(text)
-        self.log_view.verticalScrollBar().setValue(
-            self.log_view.verticalScrollBar().maximum()
-        )
+        more = getattr(self.win, "more", None)
+        if more is not None:
+            more.append_log(text)
+
+    def eventFilter(self, obj, event):
+        if obj is getattr(self, "ver_card", None) and event.type() == QEvent.MouseButtonRelease:
+            self._pick_local_version()
+        return super().eventFilter(obj, event)
+
+    def _pick_local_version(self):
+        installed = install.installed_versions()
+        if not installed:
+            self.win.show_toast("暂无已安装版本", "先到版本页面下载一个版本")
+            return
+        menu = QMenu(self)
+        menu.setStyleSheet(
+            "QMenu{background:rgba(18,26,38,235); color:#fff; border-radius:10px; padding:6px;}"
+            "QMenu::item{padding:8px 18px; border-radius:8px;}"
+            "QMenu::item:selected{background:rgba(255,255,255,28);}")
+        cur = self.version_combo.currentData()
+        for item in installed:
+            vid = item["id"]
+            act = menu.addAction(("✓ " if vid == cur else "") + vid)
+            act.triggered.connect(lambda _=False, v=vid: self._select_local_version(v))
+        menu.exec(self.ver_card.mapToGlobal(self.ver_card.rect().bottomLeft()))
+
+    def _select_local_version(self, vid):
+        idx = self.version_combo.findData(vid)
+        if idx >= 0:
+            self.version_combo.setCurrentIndex(idx)
+        cfg["last_version"] = vid
+        cfg.save()
+        self.version_label.setText(vid)
+        self.ver_card_title.setText(vid)
+        self.ver_card_sub.setText(vid)
 
     def refresh(self):
         name = cfg.get("username") or "Steve"
-        self.greet.setText(f"{_greeting()}，{name}")
         self.name_label.setText(name)
         self.avatar.setText_initial(name)
         self.refresh_account()
@@ -384,27 +340,14 @@ class HomePage(QWidget):
             self.launch_btn.setEnabled(False)
             self.status.setText("先去「版本」页面下载一个版本吧")
 
-        self.row_versions.setText(str(len(installed)))
-        javas = java_api.detect_javas()
-        if javas:
-            self.row_java.setText(f"Java {javas[0]['major']}")
-        else:
-            self.row_java.setText("未检测到")
-        self.row_mem.setText(f"{int(cfg.get('memory_mb', 4096)) // 1024} GB")
-        self._update_sysinfo()
-        if not getattr(self, "_sys_timer", None):
-            self._sys_timer = QTimer(self)
-            self._sys_timer.setInterval(2000)
-            self._sys_timer.timeout.connect(self._update_sysinfo)
-            self._sys_timer.start()
+        ver_text = self.version_combo.currentText()
+        self.version_label.setText(ver_text)
+        self.ver_card_title.setText(ver_text)
+        self.ver_card_sub.setText(ver_text)
+        self.version_combo.clearFocus()
 
-    def _update_sysinfo(self):
         try:
-            cpu = sysinfo.cpu_percent()
-            mem = sysinfo.memory()
-            self.row_cpu.setText(f"{cpu:.0f}%")
-            self.row_ram.setText(
-                f"{mem['used']:.1f} / {mem['total']:.0f} GB ({mem['percent']:.0f}%)")
+            self.win.more.refresh()
         except Exception:
             pass
 
@@ -416,7 +359,7 @@ class HomePage(QWidget):
 
         p = QColor(_theme.PRIMARY)
         return (
-            f"QPushButton{{background:{p.name()}; color:#FFFFFF; border-radius:10px;"
+            f"QPushButton{{background:{p.name()}; color:#FFFFFF; border-radius:16px;"
             "font-size:14px; font-weight:600; padding:0 26px;}"
             f"QPushButton:hover{{background:{p.lighter(112).name()};}}"
             f"QPushButton:pressed{{background:{QColor(_theme.PRIMARY_DARK).name()};}}"
@@ -450,11 +393,30 @@ class HomePage(QWidget):
     def retheme(self):
         """主题切换后重新上色（启动按钮、关闭按钮、进度条）。"""
         try:
-            self.launch_btn.setStyleSheet(self._launch_qss())
-            self.kill_btn.setStyleSheet(self._kill_qss())
+            self.launch_btn.setStyleSheet(
+                self._kill_qss() if self._running else self._launch_qss())
             self.bar.setStyleSheet(self._bar_qss())
         except Exception:
             pass
+
+    def _on_action(self):
+        """单按钮分发：运行中点击=关闭游戏，否则=启动游戏。"""
+        if self._running:
+            self.kill_game()
+        else:
+            self.on_launch()
+
+    def _set_running(self):
+        self._running = True
+        self.launch_btn.setEnabled(True)
+        self.launch_btn.setText("关闭游戏")
+        self.launch_btn.setStyleSheet(self._kill_qss())
+
+    def _set_idle(self):
+        self._running = False
+        self.launch_btn.setEnabled(True)
+        self.launch_btn.setText("启动游戏")
+        self.launch_btn.setStyleSheet(self._launch_qss())
 
     def on_launch(self):
         vid = self.version_combo.currentData()
@@ -478,6 +440,10 @@ class HomePage(QWidget):
                 log("该版本尚未安装，开始自动安装")
                 install.install_version(vid, on_progress=prog, on_log=log,
                                         use_mirror=use_mirror)
+            else:
+                log("校验本地版本完整性，补缺缺失的资源 / 依赖…")
+                install.repair_version(vid, on_log=log, on_progress=prog,
+                                       use_mirror=use_mirror)
             proc = launch.launch(
                 vid, on_log=log,
                 on_exit=lambda code: sig.exited.emit(code),
@@ -496,23 +462,19 @@ class HomePage(QWidget):
         self.bar.setValue(0)
         self.bar.setVisible(False)
         self.status.setText("游戏运行中，退出时这里会自动更新")
-        self.launch_btn.setEnabled(True)
-        self.launch_btn.setText("启动游戏")
-        self.kill_btn.setVisible(True)
-        self.append_log("游戏已启动，跑完想关就直接点「关闭游戏」")
+        self._set_running()
+        self.append_log("游戏已启动，想关就点「关闭游戏」")
 
     def kill_game(self):
         from core import launch as launch_mod
-        self.kill_btn.setEnabled(False)
-        self.kill_btn.setText("正在关闭…")
+        self.launch_btn.setEnabled(False)
+        self.launch_btn.setText("正在关闭…")
         ok = launch_mod.stop_game()
         self.append_log("已强制关闭游戏" if ok else "没有正在运行的游戏进程")
-        self.kill_btn.setEnabled(True)
-        self.kill_btn.setText("关闭游戏")
         if ok:
-            QTimer.singleShot(1200, lambda: self.kill_btn.setVisible(False))
+            QTimer.singleShot(1200, self._set_idle)
         else:
-            self.kill_btn.setVisible(False)
+            self._set_idle()
 
     def _on_progress(self, pct, text):
         self.bar.setValue(pct)
@@ -520,9 +482,7 @@ class HomePage(QWidget):
             self.status.setText(f"{text}  {pct}%")
 
     def _on_error(self, msg):
-        self.kill_btn.setVisible(False)
-        self.launch_btn.setEnabled(True)
-        self.launch_btn.setText("启动游戏")
+        self._set_idle()
         self.bar.setValue(0)
         self.status.setText("启动失败：" + msg.splitlines()[0][:80])
         self.append_log("[错误] " + msg)
@@ -536,15 +496,190 @@ class HomePage(QWidget):
                 CrashDialog(self.win, crash.summarize()).exec()
             except Exception as e:  # noqa: BLE001
                 self.append_log(f"[崩溃] 分析失败：{e}")
-        self.kill_btn.setVisible(False)
-        self.launch_btn.setEnabled(True)
-        self.launch_btn.setText("启动游戏")
+        self._set_idle()
         self.status.setText(f"游戏已退出（代码 {code}）")
         self.bar.setValue(0)
         self.append_log(f"游戏进程结束，退出代码 {code}")
 
 
+# ---------------------------------------------------------------- 更多页
+class MorePage(QWidget):
+    """运行环境 / 快捷入口 / 运行日志，从启动页拆过来。"""
+
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(14)
+
+        top = QHBoxLayout()
+        top.setSpacing(14)
+
+        # 运行环境
+        env = Card()
+        ev = QVBoxLayout(env)
+        ev.setContentsMargins(16, 14, 16, 14)
+        ev.setSpacing(10)
+        ev.addWidget(label("运行环境", "H2"))
+        self.row_versions = self._stat_row(ev, "已安装版本", "0")
+        self.row_java = self._stat_row(ev, "Java", "未检测")
+        self.row_mem = self._stat_row(ev, "分配内存", "4 GB")
+        self.row_cpu = self._stat_row(ev, "CPU 占用", "—")
+        self.row_ram = self._stat_row(ev, "内存占用", "—")
+        ev.addWidget(HLine())
+        open_dir = QPushButton("  打开游戏目录")
+        open_dir.setObjectName("Ghost")
+        open_dir.setIcon(make_icon("folder", PRIMARY_DARK, 16))
+        open_dir.setCursor(Qt.PointingHandCursor)
+        open_dir.clicked.connect(self._open_dir)
+        ev.addWidget(open_dir)
+        self.mem_opt_btn = QPushButton("  内存优化")
+        self.mem_opt_btn.setObjectName("Ghost")
+        self.mem_opt_btn.setIcon(make_icon("java", PRIMARY_DARK, 16))
+        self.mem_opt_btn.setCursor(Qt.PointingHandCursor)
+        self.mem_opt_btn.clicked.connect(self._optimize_memory)
+        ev.addWidget(self.mem_opt_btn)
+        top.addWidget(env, 13)
+
+        # 快捷入口
+        quick = Card()
+        qv = QVBoxLayout(quick)
+        qv.setContentsMargins(16, 14, 16, 14)
+        qv.setSpacing(9)
+        qv.addWidget(label("快捷入口", "H2"))
+        for text, icon, page in (("下载新版本", "download", 1),
+                                 ("浏览模组", "mods", 2),
+                                 ("QQ 音乐", "music", 3),
+                                 ("管理 Java", "java", 7)):
+            b = QPushButton("  " + text)
+            b.setObjectName("Ghost")
+            b.setFixedHeight(36)
+            b.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+            b.setIcon(make_icon(icon, PRIMARY_DARK, 16))
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _=False, p=page: self.win.goto_page(p))
+            qv.addWidget(b)
+        qv.addStretch(1)
+        top.addWidget(quick, 8)
+        root.addLayout(top, 0)
+
+        # 运行日志
+        logcard = Card()
+        lv = QVBoxLayout(logcard)
+        lv.setContentsMargins(16, 14, 16, 14)
+        lv.setSpacing(10)
+        head = QHBoxLayout()
+        head.addWidget(label("运行日志", "H2"))
+        head.addStretch(1)
+        clear = QPushButton("清空")
+        clear.setObjectName("Soft")
+        clear.setCursor(Qt.PointingHandCursor)
+        clear.clicked.connect(lambda: self.log_view.clear())
+        head.addWidget(clear)
+        lv.addLayout(head)
+        self.log_view = QPlainTextEdit()
+        self.log_view.setObjectName("Log")
+        self.log_view.setReadOnly(True)
+        self.log_view.setMinimumHeight(110)
+        self.log_view.setPlaceholderText("这里会显示安装与启动的实时日志…")
+        lv.addWidget(self.log_view)
+        root.addWidget(logcard, 1)
+
+        self._sys_timer = None
+
+    def _stat_row(self, layout, name, value):
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addWidget(label(name, "Muted"))
+        row.addStretch(1)
+        val = label(value, "H3")
+        row.addWidget(val)
+        layout.addLayout(row)
+        return val
+
+    def _open_dir(self):
+        try:
+            open_path(cfg.game_dir)
+        except Exception:
+            pass
+
+    def append_log(self, text):
+        self.log_view.appendPlainText(text)
+        doc = self.log_view.document()
+        extra = doc.blockCount() - 400
+        if extra > 0:
+            cur = self.log_view.textCursor()
+            cur.movePosition(cur.MoveOperation.Start)
+            cur.movePosition(cur.MoveOperation.Down, cur.MoveMode.KeepAnchor, extra)
+            cur.removeSelectedText()
+        self.log_view.verticalScrollBar().setValue(
+            self.log_view.verticalScrollBar().maximum())
+
+    def refresh(self):
+        installed = install.installed_versions()
+        self.row_versions.setText(str(len(installed)))
+        javas = java_api.detect_javas()
+        if javas:
+            self.row_java.setText(f"Java {javas[0]['major']}")
+        else:
+            self.row_java.setText("未检测到")
+        self.row_mem.setText(f"{int(cfg.get('memory_mb', 4096)) // 1024} GB")
+        self._update_sysinfo()
+        if not self._sys_timer:
+            self._sys_timer = QTimer(self)
+            self._sys_timer.setInterval(2000)
+            self._sys_timer.timeout.connect(self._update_sysinfo)
+            self._sys_timer.start()
+
+    def _update_sysinfo(self):
+        try:
+            cpu = sysinfo.cpu_percent()
+            mem = sysinfo.memory()
+            self.row_cpu.setText(f"{cpu:.0f}%")
+            self.row_ram.setText(
+                f"{mem['used']:.1f} / {mem['total']:.0f} GB ({mem['percent']:.0f}%)")
+        except Exception:
+            pass
+
+    def _optimize_memory(self):
+        self.mem_opt_btn.setEnabled(False)
+        self.mem_opt_btn.setText("  正在优化…")
+
+        def work(sig):
+            from core import memory as _mem
+            return _mem.optimize_memory(relaunch=True)
+
+        job = run_job(work)
+        job.signals.done.connect(
+            lambda mb: (self.mem_opt_btn.setEnabled(True),
+                        self.mem_opt_btn.setText("  内存优化"),
+                        self.append_log(f"[内存] 已释放约 {int(mb)} MB 系统缓存")))
+        job.signals.error.connect(
+            lambda e: (self.mem_opt_btn.setEnabled(True),
+                       self.mem_opt_btn.setText("  内存优化"),
+                       self.append_log(f"[内存] 优化失败：{e}")))
+
+    def retheme(self):
+        pass
+
+
 # ---------------------------------------------------------------- 版本下载页
+class ClickLabel(QLabel):
+    """可点击的文字标签（版本名点击进入下载页）。"""
+
+    clicked = Signal()
+
+    def __init__(self, text="", parent=None):
+        super().__init__(text, parent)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def mouseReleaseEvent(self, event):  # noqa: N802
+        if event.button() == Qt.LeftButton:
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
+
+
 class DownloadPage(QWidget):
     TABS = [("release", "正式版"), ("snapshot", "快照"),
             ("old", "远古版本"), ("fabric", "Fabric")]
@@ -563,7 +698,7 @@ class DownloadPage(QWidget):
         title_box = QVBoxLayout()
         title_box.setSpacing(2)
         title_box.addWidget(label("版本下载", "H1"))
-        self.sub_label = label("内置 Mojang 官方源与镜像加速，Java 运行时自动匹配", "Muted")
+        self.sub_label = label("点版本名进入下载页：选 Mod 加载器、选下载位置", "Muted")
         title_box.addWidget(self.sub_label)
         head.addLayout(title_box)
         head.addStretch(1)
@@ -581,7 +716,7 @@ class DownloadPage(QWidget):
         head.addWidget(refresh_btn)
         lay.addLayout(head)
 
-        tabs = Card(shadow=False, radius=10, fill="#F3F5F8", border=None)
+        tabs = Card(shadow=False, radius=14, fill="#F3F5F8", border=None)
         tabs.setFixedHeight(40)
         tl = QHBoxLayout(tabs)
         tl.setContentsMargins(4, 4, 4, 4)
@@ -697,7 +832,7 @@ class DownloadPage(QWidget):
             self.list_layout.insertWidget(self.list_layout.count() - 1, self._row(v))
 
     def _row(self, v):
-        row = Card(soft=True, shadow=False, radius=14)
+        row = Card(soft=True, shadow=False, radius=18)
         row.setFixedHeight(58)
         h = QHBoxLayout(row)
         h.setContentsMargins(14, 8, 10, 8)
@@ -705,8 +840,9 @@ class DownloadPage(QWidget):
 
         texts = QVBoxLayout()
         texts.setSpacing(1)
-        name = QLabel(v["id"])
+        name = ClickLabel(v["id"])
         name.setStyleSheet("font-size:13.5px; font-weight:700;")
+        name.clicked.connect(lambda vv=v: self.open_version(vv))
         sub = QLabel(f"{(v.get('releaseTime') or '')[:10]}")
         sub.setObjectName("MutedSm")
         texts.addWidget(name)
@@ -719,30 +855,22 @@ class DownloadPage(QWidget):
             h.addWidget(Badge("快照", "gray"))
         else:
             h.addWidget(Badge("远古", "gray"))
-        h.addSpacing(4)
-
-        if self.mode == "fabric":
-            fab = QPushButton("安装 Fabric")
-            fab.setObjectName("Ghost")
-            fab.setCursor(Qt.PointingHandCursor)
-            fab.setFixedHeight(32)
-            fab.clicked.connect(lambda _=False, vv=v, b=fab: self.install_fabric(vv["id"], b))
-            h.addWidget(fab)
-
-        btn = QPushButton("安装")
-        btn.setObjectName("Primary")
-        btn.setCursor(Qt.PointingHandCursor)
-        btn.setFixedHeight(32)
-        btn.setFixedWidth(76)
         if install.is_installed(v["id"]):
-            btn.setText("已安装")
-            btn.setEnabled(False)
-            btn.setObjectName("Ghost")
-            btn.setStyleSheet("")
-        else:
-            btn.clicked.connect(lambda _=False, vv=v, b=btn: self.install_version(vv["id"], b))
-        h.addWidget(btn)
+            h.addWidget(Badge("已安装", "gray"))
+        h.addSpacing(6)
+        arrow = QLabel("›")
+        arrow.setObjectName("MutedSm")
+        arrow.setStyleSheet("font-size:18px;")
+        h.addWidget(arrow)
+        row.setCursor(Qt.PointingHandCursor)
         return row
+
+    def open_version(self, v):
+        from .version_dialog import VersionDownloadDialog
+        loader = "fabric" if self.mode == "fabric" else "vanilla"
+        dlg = VersionDownloadDialog(self.win, v, refresh=self.rebuild,
+                                    default_loader=loader)
+        dlg.exec()
 
     def _busy(self):
         if self._installing:
@@ -1003,7 +1131,7 @@ class ModsPage(QWidget):
         self.status.setText("搜索失败：" + msg.splitlines()[0][:80])
 
     def _mod_card(self, hit):
-        card = Card(soft=True, shadow=False, radius=14)
+        card = Card(soft=True, shadow=False, radius=18)
         card.setFixedHeight(146)
         card.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         v = QVBoxLayout(card)
@@ -1296,7 +1424,7 @@ class JavaPage(QWidget):
             self._rows.append(self._java_row(info))
 
     def _java_row(self, info):
-        row = Card(soft=True, shadow=False, radius=12)
+        row = Card(soft=True, shadow=False, radius=16)
         row.setFixedHeight(56)
         h = QHBoxLayout(row)
         h.setContentsMargins(14, 10, 12, 10)
@@ -1411,6 +1539,13 @@ class SettingsPage(QWidget):
         mem_row.addWidget(self.mem_label)
         v.addLayout(mem_row)
         v.addWidget(label("建议分配 4~8 GB，数值越大启动越吃内存", "MutedSm"))
+        opt_row = QHBoxLayout()
+        opt_row.addWidget(label("启动前清理系统缓存（需管理员）", "Muted"))
+        opt_row.addStretch(1)
+        self.mem_opt_chk = QCheckBox("开启")
+        self.mem_opt_chk.setCursor(Qt.PointingHandCursor)
+        opt_row.addWidget(self.mem_opt_chk)
+        v.addLayout(opt_row)
         v.addWidget(HLine())
 
         v.addWidget(label("下载与目录", "H2"))
@@ -1444,6 +1579,29 @@ class SettingsPage(QWidget):
         v.addWidget(label("一般不用填：留空就是内置公共客户端，登录时不输任何东西。"
                           "想用自己的 Azure 应用时才需要填（应用注册 → 仅个人 Microsoft 账户）。", "MutedSm"))
         lay.addWidget(card)
+
+        wall_card = Card()
+        wv = QVBoxLayout(wall_card)
+        wv.setContentsMargins(20, 18, 20, 20)
+        wv.setSpacing(10)
+        wv.addWidget(label("界面壁纸", "H2"))
+        wv.addWidget(label("更换铺满整个启动器背景的图片；不选时用默认蓝色渐变。", "MutedSm"))
+        wrow = QHBoxLayout()
+        self.wall_pick = QPushButton("选择壁纸")
+        self.wall_pick.setObjectName("Ghost")
+        self.wall_pick.setCursor(Qt.PointingHandCursor)
+        self.wall_pick.clicked.connect(self._pick_wallpaper)
+        self.wall_reset = QPushButton("恢复默认壁纸")
+        self.wall_reset.setObjectName("Ghost")
+        self.wall_reset.setCursor(Qt.PointingHandCursor)
+        self.wall_reset.clicked.connect(self._reset_wallpaper)
+        wrow.addWidget(self.wall_pick)
+        wrow.addWidget(self.wall_reset)
+        wrow.addStretch(1)
+        wv.addLayout(wrow)
+        self.wall_path = label(cfg.get("wallpaper") or "未自定义壁纸", "MutedSm")
+        wv.addWidget(self.wall_path)
+        lay.addWidget(wall_card)
 
         theme_card = Card()
         tv = QVBoxLayout(theme_card)
@@ -1487,8 +1645,31 @@ class SettingsPage(QWidget):
         lay.addWidget(fx_card)
         self._sync_glass_btn()
 
+        mini_card = Card()
+        mv = QVBoxLayout(mini_card)
+        mv.setContentsMargins(20, 18, 20, 20)
+        mv.setSpacing(10)
+        mv.addWidget(label("极简首页", "H2"))
+        mv.addWidget(label("只留一个单屏启动页（左侧账号 + 启动游戏，右侧留白，"
+                          "无侧栏）。想回到完整界面点右上角「退出极简」，或在这里关掉。", "MutedSm"))
+        mrow = QHBoxLayout()
+        mrow.setSpacing(10)
+        self.min_btn = QPushButton()
+        self.min_btn.setCursor(Qt.PointingHandCursor)
+        self.min_btn.setCheckable(True)
+        self.min_btn.setChecked(bool(cfg.get("minimal_home")))
+        self.min_btn.setFixedHeight(34)
+        self.min_btn.setMinimumWidth(96)
+        self.min_btn.clicked.connect(self.toggle_minimal)
+        mrow.addWidget(self.min_btn)
+        mrow.addStretch(1)
+        mv.addLayout(mrow)
+        lay.addWidget(mini_card)
+        self._sync_min_btn()
+
         lay.addWidget(self._music_card())
         lay.addWidget(self._server_card())
+        lay.addWidget(self._relay_card())
 
         about_card = Card()
         av = QVBoxLayout(about_card)
@@ -1498,14 +1679,6 @@ class SettingsPage(QWidget):
         av.addWidget(label(f"JiaMCL v{VERSION} · 不分发任何 Minecraft 游戏文件", "MutedSm"))
         arow = QHBoxLayout()
         arow.setSpacing(10)
-        fb = QPushButton("  问题反馈")
-        fb.setObjectName("Ghost")
-        fb.setIcon(make_icon("issue", PRIMARY_DARK, 15))
-        fb.setCursor(Qt.PointingHandCursor)
-        fb.setMinimumHeight(36)
-        fb.setToolTip("遇到 Bug 或想提建议，在这里提交 GitHub 议题")
-        fb.clicked.connect(self.open_feedback)
-        arow.addWidget(fb)
         site = QPushButton("  访问 JiaMCL 官网")
         site.setObjectName("Primary")
         site.setIcon(make_icon("globe", "#FFFFFF", 16))
@@ -1577,6 +1750,44 @@ class SettingsPage(QWidget):
             (f"已登录：{_acc.current().get('username')}" if _acc.is_logged_in()
              else "未登录 JiaMC 账号"), "MutedSm")
         sv.addWidget(self.server_state)
+        return card
+
+    def _relay_card(self):
+        card = Card()
+        v = QVBoxLayout(card)
+        v.setContentsMargins(20, 18, 20, 20)
+        v.setSpacing(12)
+        v.addWidget(label("自建联机中继", "H2"))
+        v.addWidget(label("在自己的 VPS 上部署 relay_server.py 后，把地址和密钥填到这里；留空则不使用中继。",
+                          "MutedSm", wrap=True))
+
+        r1 = QHBoxLayout()
+        r1.addWidget(label("中继地址", "Muted"))
+        self.relay_host = QLineEdit()
+        self.relay_host.setPlaceholderText("如 relay.jiamc.cc 或 1.2.3.4")
+        r1.addWidget(self.relay_host, 1)
+        v.addLayout(r1)
+
+        r2 = QHBoxLayout()
+        r2.addWidget(label("注册密钥", "Muted"))
+        self.relay_secret = QLineEdit()
+        self.relay_secret.setEchoMode(QLineEdit.Password)
+        self.relay_secret.setPlaceholderText("与后端 --secret 一致")
+        r2.addWidget(self.relay_secret, 1)
+        v.addLayout(r2)
+
+        r3 = QHBoxLayout()
+        r3.addWidget(label("信令端口", "Muted"))
+        self.relay_signal_port = QLineEdit()
+        self.relay_signal_port.setFixedWidth(120)
+        r3.addWidget(self.relay_signal_port)
+        r3.addSpacing(16)
+        r3.addWidget(label("数据通道端口", "Muted"))
+        self.relay_channel_port = QLineEdit()
+        self.relay_channel_port.setFixedWidth(120)
+        r3.addWidget(self.relay_channel_port)
+        r3.addStretch(1)
+        v.addLayout(r3)
         return card
 
     def check_update_now(self):
@@ -1707,10 +1918,15 @@ class SettingsPage(QWidget):
         self.gamedir.setText(str(cfg.game_dir))
         self.ms_cid.setText(str(cfg.get("ms_client_id") or ""))
         self.server_base.setText(str(cfg.get("server_base") or ""))
+        self.relay_host.setText(str(cfg.get("relay_host") or ""))
+        self.relay_secret.setText(str(cfg.get("relay_secret") or ""))
+        self.relay_signal_port.setText(str(cfg.get("relay_signal_port", 35170)))
+        self.relay_channel_port.setText(str(cfg.get("relay_channel_port", 35172)))
         self.music_chk.setChecked(bool(cfg.get("music_enabled")))
         self.music_dir.setText(str(cfg.get("music_dir") or default_music_dir()))
         self._refresh_music_hint()
         self.music_vol.setValue(int(cfg.get("music_volume", 70) or 0))
+        self.mem_opt_chk.setChecked(bool(cfg.get("memory_optimize")))
         self.music_vol_label.setText(f"{self.music_vol.value()}%")
         self._sync_theme_buttons()
 
@@ -1727,6 +1943,26 @@ class SettingsPage(QWidget):
         for key, btn in getattr(self, "theme_btns", []):
             swatch = _theme.PALETTES[key]["swatch"]
             btn.setStyleSheet(self._theme_chip_style(swatch, key == cur))
+
+    def _sync_min_btn(self):
+        on = bool(cfg.get("minimal_home"))
+        self.min_btn.setChecked(on)
+        self.min_btn.setText("已开启" if on else "已关闭")
+        self.min_btn.setStyleSheet(
+            "QPushButton{background:%s; color:#FFFFFF; border:1px solid #FFFFFF; "
+            "border-radius:13px; padding:0 18px; font-size:13px; font-weight:700;}" % PRIMARY
+            if on else
+            "QPushButton{background:rgba(255,255,255,0.6); color:%s; border:1px solid %s; "
+            "border-radius:13px; padding:0 18px; font-size:13px;}" % (MUTED, BORDER))
+
+    def toggle_minimal(self):
+        on = bool(self.min_btn.isChecked())
+        cfg["minimal_home"] = on
+        cfg.save()
+        self._sync_min_btn()
+        if hasattr(self.win, "set_minimal"):
+            self.win.set_minimal(on)
+        self.tip.setText("极简首页已%s" % ("开启" if on else "关闭"))
 
     def toggle_glass(self):
         on = _theme.set_glass(self.glass_btn.isChecked())
@@ -1767,19 +2003,32 @@ class SettingsPage(QWidget):
         QDesktopServices.openUrl(QUrl(self.WEBSITE))
         self.win.show_toast("已打开官网", self.WEBSITE, seconds=4)
 
-    def open_feedback(self):
-        """应用内提交议题（GitHub Issue）。"""
-        from .issue_dialog import IssueDialog
-        IssueDialog(self.win).exec()
-
     def browse_dir(self):
         path = QFileDialog.getExistingDirectory(self, "选择游戏目录", str(cfg.game_dir))
         if path:
             self.gamedir.setText(path)
 
+    def _pick_wallpaper(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择壁纸", "", "图片文件 (*.png *.jpg *.jpeg *.bmp *.webp)")
+        if path:
+            cfg["wallpaper"] = path
+            cfg.save()
+            self.win.reload_wallpaper()
+            self.wall_path.setText(path)
+            self.win.show_toast("壁纸已更换")
+
+    def _reset_wallpaper(self):
+        cfg["wallpaper"] = ""
+        cfg.save()
+        self.win.reload_wallpaper()
+        self.wall_path.setText("未自定义壁纸")
+        self.win.show_toast("已恢复默认壁纸")
+
     def save(self):
         cfg["username"] = self.username.text().strip() or "Steve"
         cfg["memory_mb"] = int(self.mem_slider.value())
+        cfg["memory_optimize"] = bool(self.mem_opt_chk.isChecked())
         cfg["use_mirror"] = bool(self.source.currentData())
         cfg["ms_client_id"] = self.ms_cid.text().strip()
         cfg["theme"] = _theme.current_theme()
@@ -1788,6 +2037,17 @@ class SettingsPage(QWidget):
         cfg["music_volume"] = int(self.music_vol.value())
         cfg["server_base"] = (self.server_base.text().strip().rstrip("/")
                                or DEFAULT_SERVER_BASE)
+
+        def _port(text, default):
+            try:
+                return int(str(text).strip())
+            except (TypeError, ValueError):
+                return default
+
+        cfg["relay_host"] = self.relay_host.text().strip()
+        cfg["relay_secret"] = self.relay_secret.text().strip()
+        cfg["relay_signal_port"] = _port(self.relay_signal_port.text(), 35170)
+        cfg["relay_channel_port"] = _port(self.relay_channel_port.text(), 35172)
         new_dir = self.gamedir.text().strip()
         if new_dir:
             cfg["game_dir"] = new_dir

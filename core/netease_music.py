@@ -70,6 +70,17 @@ class NeteaseMusic:
         self._sync()
         return [_row(s) for s in netease.like_songs(self._uid)]
 
+    def playlists(self) -> list:
+        self._sync()
+        netease.load_auth()
+        self._sync()
+        if not self._uid:
+            return []
+        return netease.playlists(self._uid)
+
+    def playlist_songs(self, pid) -> list:
+        return [_row(s) for s in netease.playlist_songs(pid)]
+
     def song_url(self, mid: str) -> str:
         try:
             return netease.song_url(int(mid))

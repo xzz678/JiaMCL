@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFileDialog, QGridLayout
                                QVBoxLayout, QWidget)
 
 from core import content as content_api
-from core import netplay, skins_lib
+from core import netplay, relay, skins_lib
 from core.config import cfg
 from core.net import human_size
 
@@ -392,7 +392,7 @@ class ModpackPage(QWidget):
 
     # ---- 单行 ----
     def _row(self, hit):
-        w = Card(soft=True, shadow=False, radius=12)
+        w = Card(soft=True, shadow=False, radius=16)
         w.setFixedHeight(78)
         h = QHBoxLayout(w)
         h.setContentsMargins(12, 10, 14, 10)
@@ -509,13 +509,14 @@ class ModpackPage(QWidget):
         def work(sig):
             from core import modpacks
             return modpacks.install(hit.get("id"), "",
-                                    on_progress=lambda pct, text="": sig.progress.emit(pct),
+                                    on_progress=lambda pct, text="": sig.progress.emit(pct, text),
                                     on_log=lambda line: sig.log.emit(line))
 
         job = run_job(work)
         job.signals.log.connect(self.win.home.append_log)
         job.signals.progress.connect(
-            lambda pct: self.win.progress_toast(key, f"安装整合包 · {name}", f"{int(pct * 100)}%"))
+            lambda pct, text="": self.win.progress_toast(
+                key, f"安装整合包 · {name}", text or f"{int(pct * 100)}%"))
         job.signals.done.connect(lambda inst: self._done(key, btn, inst))
         job.signals.error.connect(lambda msg: self._failed(key, btn, msg))
 
@@ -531,13 +532,14 @@ class ModpackPage(QWidget):
         def work(sig):
             from core import modpacks
             return modpacks.install_file(path,
-                                         on_progress=lambda pct, text="": sig.progress.emit(pct),
+                                         on_progress=lambda pct, text="": sig.progress.emit(pct, text),
                                          on_log=lambda line: sig.log.emit(line))
 
         job = run_job(work)
         job.signals.log.connect(self.win.home.append_log)
         job.signals.progress.connect(
-            lambda pct: self.win.progress_toast(key, f"安装整合包 · {name}", f"{int(pct * 100)}%"))
+            lambda pct, text="": self.win.progress_toast(
+                key, f"安装整合包 · {name}", text or f"{int(pct * 100)}%"))
         job.signals.done.connect(lambda inst: self._done(key, None, inst))
         job.signals.error.connect(lambda msg: self._failed(key, None, msg))
 
@@ -548,7 +550,7 @@ class ModpackPage(QWidget):
             btn.setEnabled(False)
         self.status.setText("已建好实例：" + ((inst or {}).get("name") or ""))
         try:
-            self.win.instances.refresh()
+            self.win.home.refresh()
         except Exception:
             pass
 
@@ -583,7 +585,7 @@ class ContentPage(QWidget):
         head.addStretch(1)
         lay.addLayout(head)
 
-        tabs = Card(shadow=False, radius=10, fill="#F3F5F8", border=None)
+        tabs = Card(shadow=False, radius=14, fill="#F3F5F8", border=None)
         tabs.setFixedHeight(40)
         tl = QHBoxLayout(tabs)
         tl.setContentsMargins(4, 4, 4, 4)
@@ -704,6 +706,93 @@ class OnlinePage(QWidget):
         ev.addWidget(self.e4_state)
         lay.addWidget(e4)
 
+        # ---------- 直接连接：粘贴地址 / 连接码
+        join = Card()
+        jv = QVBoxLayout(join)
+        jv.setContentsMargins(20, 18, 20, 18)
+        jv.setSpacing(10)
+        jhead = QHBoxLayout()
+        jhead.addWidget(label("直接连接", "H2"))
+        jhead.addWidget(Badge("粘贴即连", "pink"))
+        jhead.addStretch(1)
+        jv.addLayout(jhead)
+        jdesc = label("把好友发来的服务器地址（如 1.2.3.4:25565）粘贴到下面，点「连接」即可复制地址，"
+                     "再到游戏「多人游戏 → 直接连接」里填入。", "MutedSm")
+        jdesc.setWordWrap(True)
+        jv.addWidget(jdesc)
+
+        jrow = QHBoxLayout()
+        jrow.setSpacing(10)
+        self.join_input = QLineEdit()
+        self.join_input.setPlaceholderText("粘贴服务器地址，如 1.2.3.4:25565")
+        self.join_input.setMinimumHeight(38)
+        self.join_input.returnPressed.connect(self.on_join)
+        jrow.addWidget(self.join_input, 1)
+        self.join_btn = QPushButton("  连接")
+        self.join_btn.setObjectName("Primary")
+        self.join_btn.setIcon(make_icon("search", "#FFFFFF", 15))
+        self.join_btn.setCursor(Qt.PointingHandCursor)
+        self.join_btn.setMinimumHeight(38)
+        self.join_btn.clicked.connect(self.on_join)
+        jrow.addWidget(self.join_btn)
+        jv.addLayout(jrow)
+
+        res_row = QHBoxLayout()
+        self.join_result = label("", "H3")
+        res_row.addWidget(self.join_result, 1)
+        self.join_copy = QPushButton("复制地址")
+        self.join_copy.setObjectName("Ghost")
+        self.join_copy.setCursor(Qt.PointingHandCursor)
+        self.join_copy.clicked.connect(self.copy_join_addr)
+        self.join_copy.setEnabled(False)
+        res_row.addWidget(self.join_copy)
+        jv.addLayout(res_row)
+        self.join_addr = ""
+        lay.addWidget(join)
+
+        # ---------- 自建中继开房（自己的 VPS） ----------
+        relay_card = Card()
+        rv = QVBoxLayout(relay_card)
+        rv.setContentsMargins(20, 18, 20, 18)
+        rv.setSpacing(10)
+        rhead = QHBoxLayout()
+        rhead.addWidget(label("自建中继开房", "H2"))
+        rhead.addWidget(Badge("公网共享", "pink"))
+        rhead.addStretch(1)
+        rv.addLayout(rhead)
+        rdesc = label("把本地世界通过你自己的 VPS 中继共享给外网朋友。先在游戏里按 Esc → 对局域网开放，"
+                      "再点下面按钮；开房后把分享码或地址发给朋友即可。", "MutedSm")
+        rdesc.setWordWrap(True)
+        rv.addWidget(rdesc)
+
+        rrow = QHBoxLayout()
+        self.relay_btn = QPushButton("  开启中继房间")
+        self.relay_btn.setObjectName("Primary")
+        self.relay_btn.setIcon(make_icon("globe", "#FFFFFF", 15))
+        self.relay_btn.setCursor(Qt.PointingHandCursor)
+        self.relay_btn.setMinimumHeight(38)
+        self.relay_btn.clicked.connect(self.on_relay_toggle)
+        rrow.addWidget(self.relay_btn)
+        rv.addLayout(rrow)
+
+        self.relay_state = label("", "MutedSm")
+        self.relay_state.setWordWrap(True)
+        rv.addWidget(self.relay_state)
+
+        rres = QHBoxLayout()
+        self.relay_result = label("", "H3")
+        rres.addWidget(self.relay_result, 1)
+        self.relay_copy = QPushButton("复制地址")
+        self.relay_copy.setObjectName("Ghost")
+        self.relay_copy.setCursor(Qt.PointingHandCursor)
+        self.relay_copy.clicked.connect(self.copy_relay_addr)
+        self.relay_copy.setEnabled(False)
+        rres.addWidget(self.relay_copy)
+        rv.addLayout(rres)
+        self._relay_host = None
+        self._relay_addr = ""
+        lay.addWidget(relay_card)
+
         card = Card()
         v = QVBoxLayout(card)
         v.setContentsMargins(20, 18, 20, 20)
@@ -777,9 +866,15 @@ class OnlinePage(QWidget):
         st = netplay.status()
         room = st.get("room")
         if room:
+            pub = room.get("public") or ""
             self.room.setText(f"端口 {room['port']}　·　{room['ago']}开放")
-            self.addr.setText(room["address"])
-            self.room_hint.setText("直接把这个地址发给朋友，他们就能进你的世界。")
+            if pub:
+                self.addr.setText(pub)
+                self.room_hint.setText("已识别到公网 / 中继地址，可直接发给外网朋友进服。")
+            else:
+                self.addr.setText(room["address"])
+                self.room_hint.setText("这是局域网内网地址，只能同一 Wi-Fi 的朋友连；外网朋友需要先装 e4mc 中继，"
+                                       "或用 Tailscale/ZeroTier 组网、frp 端口映射。")
         else:
             self.room.setText("还没有检测到局域网房间")
             self.addr.setText(f"{st['ip']}:25565")
@@ -862,6 +957,7 @@ class OnlinePage(QWidget):
             return
 
         # 默认选中和当前实例名字对得上的那个版本
+        target = None
         from core import instances
 
         cur = instances.current() or {}
@@ -968,6 +1064,7 @@ class OnlinePage(QWidget):
         for ld in order:
             rows = sorted(groups[ld], key=lambda v: v.get("date") or "", reverse=True)
             self.e4_mod_ver.addItem("—— %s（%d 个版本）——" % (ld.upper(), len(rows)), None)
+            hi = self.e4_mod_ver.count() - 1
             for f in rows:
                 text = "%s ｜ MC %s ｜ %s ｜ %s" % (
                     f.get("version_number") or "-", self._fmt_mc(f.get("game_versions")),
@@ -1075,6 +1172,101 @@ class OnlinePage(QWidget):
         self.e4_btn.setEnabled(True)
         self.e4_btn.setText("  下载并安装")
         self.e4_state.setText("安装失败：%s\n换成正式版游戏版本 / 换个加载器再试。" % err)
+
+    def on_join(self):
+        raw = self.join_input.text().strip()
+        self.join_copy.setEnabled(False)
+        self.join_addr = ""
+        if not raw:
+            self.join_result.setText("先粘贴服务器地址或连接码")
+            return
+        # 去掉 http(s):// 这类协议头
+        raw = re.sub(r"^\w+://", "", raw).strip()
+        # 中继连接码（含 “/” 但不含 “.”）：走自己的 VPS 中继解析。
+        if "/" in raw and "." not in raw:
+            relay_host = str(cfg.get("relay_host") or "").strip()
+            if not relay_host:
+                self.join_result.setText("还没配置中继服务器：先在设置里填好中继地址，才能用分享码加入。")
+                return
+            try:
+                out = relay.join(relay_host, cfg.get("relay_signal_port", 35170), raw)
+            except relay.RelayError as e:
+                self.join_result.setText(str(e))
+                return
+            self.join_addr = out["address"]
+            self.join_result.setText(out["address"])
+            self.join_copy.setEnabled(True)
+            return
+        m = re.match(r"^([^\s:]+)(?::(\d{1,5}))?$", raw)
+        if not m:
+            self.join_result.setText("格式不正确：应为 主机:端口（如 1.2.3.4:25565）")
+            return
+        host, port = m.group(1), m.group(2)
+        if port:
+            p = int(port)
+            if not 1 <= p <= 65535:
+                self.join_result.setText("端口无效：需在 1–65535 之间")
+                return
+            addr = f"{host}:{port}"
+        else:
+            addr = f"{host}:25565"
+        self.join_addr = addr
+        self.join_result.setText(addr)
+        self.join_copy.setEnabled(True)
+
+    def copy_join_addr(self):
+        if not self.join_addr:
+            return
+        from PySide6.QtGui import QGuiApplication
+        QGuiApplication.clipboard().setText(self.join_addr)
+        self.join_copy.setText("已复制")
+        QTimer.singleShot(1400, lambda: self.join_copy.setText("复制地址"))
+
+    # ---------------- 自建中继开房 ----------------
+    def on_relay_toggle(self):
+        if self._relay_host is not None:
+            self._relay_stop()
+            return
+        relay_host = str(cfg.get("relay_host") or "").strip()
+        secret = str(cfg.get("relay_secret") or "").strip()
+        if not relay_host or not secret:
+            self.relay_state.setText("还没配置中继：请先在设置里填好中继地址和密钥。")
+            return
+        st = netplay.status()
+        room = st.get("room")
+        mc_port = room["port"] if room else 25565
+        name = str(cfg.get("username") or "朋友的世界")
+        try:
+            h = relay.RelayHost(relay_host, cfg.get("relay_signal_port", 35170),
+                                secret, mc_port, name)
+            h.start()
+        except relay.RelayError as e:
+            self.relay_state.setText("开启失败：" + str(e))
+            return
+        self._relay_host = h
+        self._relay_addr = h.address
+        self.relay_result.setText(f"分享码 {h.code}")
+        self.relay_state.setText(f"已开房（本地端口 {mc_port}），把上面的分享码或地址发给朋友即可。")
+        self.relay_copy.setEnabled(True)
+        self.relay_btn.setText("  关闭中继房间")
+
+    def _relay_stop(self):
+        if self._relay_host is not None:
+            self._relay_host.stop()
+            self._relay_host = None
+        self._relay_addr = ""
+        self.relay_result.setText("")
+        self.relay_state.setText("中继房间已关闭。")
+        self.relay_copy.setEnabled(False)
+        self.relay_btn.setText("  开启中继房间")
+
+    def copy_relay_addr(self):
+        if not self._relay_addr:
+            return
+        from PySide6.QtGui import QGuiApplication
+        QGuiApplication.clipboard().setText(self._relay_addr)
+        self.relay_copy.setText("已复制")
+        QTimer.singleShot(1400, lambda: self.relay_copy.setText("复制地址"))
 
     def copy_addr(self):
         from PySide6.QtGui import QGuiApplication

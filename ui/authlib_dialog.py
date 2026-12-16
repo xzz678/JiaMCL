@@ -22,7 +22,7 @@ class AuthlibLoginDialog(QDialog):
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        self.card = Card(radius=14, fill="#FFFFFF", border="#E9EDF3")
+        self.card = Card(radius=18, fill="#FFFFFF", border="#E9EDF3")
         outer.addWidget(self.card)
         body = QVBoxLayout(self.card)
         body.setContentsMargins(26, 22, 26, 22)

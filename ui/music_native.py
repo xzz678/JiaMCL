@@ -8,9 +8,9 @@ import urllib.request
 from pathlib import Path
 
 from PySide6.QtCore import QRectF, QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QPushButton,
-                               QScrollArea, QSizePolicy, QSlider,
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QMenu,
+                               QPushButton, QScrollArea, QSizePolicy, QSlider,
                                QVBoxLayout, QWidget)
 
 from core.config import DATA_DIR, cfg
@@ -171,7 +171,7 @@ class Row(QWidget):
 
 
 class NativeQQPage(QWidget):
-    local_like = True      # 心形收藏（本地「我喜欢」）
+    local_like = False     # 本机收藏已取消：心形不再出现，「我喜欢」只同步账号歌单
 
     def __init__(self, win):
         super().__init__()
@@ -188,6 +188,7 @@ class NativeQQPage(QWidget):
         self.mode = "loop"
         self.immersive = None
         self._dur = 0
+        self.like_cloud = False      # 「我喜欢」当前是否来自账号云歌单
 
         from core.qqmusic import QQMusic
 
@@ -242,9 +243,16 @@ class NativeQQPage(QWidget):
         self.like_btn = QPushButton("  我喜欢")
         self.like_btn.setObjectName("Ghost")
         self.like_btn.setCursor(Qt.PointingHandCursor)
-        self.like_btn.setToolTip("本地「我喜欢」歌单：在列表里点 ♡ 收藏")
+        self.like_btn.setToolTip("账号「我喜欢」歌单：登录后从云端同步，没登录时是本机收藏")
         self.like_btn.clicked.connect(self.load_like)
         bl.addWidget(self.like_btn)
+
+        self.plist_btn = QPushButton("  歌单")
+        self.plist_btn.setObjectName("Ghost")
+        self.plist_btn.setCursor(Qt.PointingHandCursor)
+        self.plist_btn.setToolTip("账号里的歌单：我喜欢 + 自建歌单，点开直接听")
+        self.plist_btn.clicked.connect(self.show_playlists)
+        bl.addWidget(self.plist_btn)
 
         self.logout_btn = QPushButton("退出登录")
         self.logout_btn.setObjectName("Ghost")
@@ -399,6 +407,7 @@ class NativeQQPage(QWidget):
 
     def logout(self):
         self.qq.logout()
+        self.like_cloud = False
         self.refresh()
         self.win.show_toast("已退出 QQ 音乐", "登录信息已清除", seconds=4)
 
@@ -408,79 +417,78 @@ class NativeQQPage(QWidget):
         except Exception:
             pass
 
-    # ---------------- 我喜欢（本地收藏，QQ 音乐没有可用的云歌单接口）
-    def _likes_path(self):
-        return Path(DATA_DIR) / "qq_likes.json"
-
-    def like_store(self):
-        if getattr(self, "_likes_loaded", False):
-            return self._likes
-        self._likes = []
-        try:
-            import json
-            raw = json.loads(self._likes_path().read_text("utf-8"))
-            if isinstance(raw, list):
-                self._likes = [r for r in raw if isinstance(r, dict) and r.get("mid")]
-        except Exception:
-            self._likes = []
-        self._likes_loaded = True
-        return self._likes
-
-    def _save_likes(self):
-        try:
-            import json
-            p = self._likes_path()
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(json.dumps(self._likes, ensure_ascii=False, indent=1), "utf-8")
-        except Exception:
-            pass
-
-    def is_liked(self, song):
-        mid = (song or {}).get("mid") or ""
-        if not mid:
-            return False
-        return any(r.get("mid") == mid for r in self.like_store())
-
-    def toggle_like_song(self, song):
-        mid = (song or {}).get("mid") or ""
-        if not mid:
+    # ---------------- 我喜欢（只认账号云端歌单，不做本机收藏）
+    def load_like(self):
+        if not self.qq.logged_in:
+            self._fill([], "")
+            self.hint.setText("「我喜欢」是账号歌单：先扫码登录 QQ 音乐")
             return
-        store = self.like_store()
-        for i, r in enumerate(store):
-            if r.get("mid") == mid:
-                store.pop(i)
-                self._save_likes()
-                self._refresh_hearts()
-                self.win.show_toast("已取消喜欢", song.get("name", ""), seconds=2)
-                return
-        store.append({k: song.get(k) for k in
-                      ("mid", "name", "singer", "album", "albummid", "vip", "seconds")})
-        self._save_likes()
-        self._refresh_hearts()
-        self.win.show_toast("已加入我喜欢", song.get("name", ""), seconds=2)
+        self.hint.setText("正在同步账号「我喜欢」…")
+        job = run_job(lambda sig: self.qq.liked_songs(300))
+        job.signals.done.connect(self._on_like_cloud)
+        job.signals.error.connect(lambda e: self._on_like_cloud(None, str(e)))
+
+    def _on_like_cloud(self, rows=None, err=""):
+        rows = rows or []
+        if rows:
+            self.like_cloud = True
+            self._fill(rows, "")
+            self.hint.setText("账号「我喜欢」· 共 %d 首（已同步）" % len(rows))
+            return
+        self.like_cloud = False
+        self._fill([], "")
+        self.hint.setText("同步失败：接口没返回账号「我喜欢」歌单"
+                          + ("（%s）" % str(err)[:40] if err else "")
+                          + "。QQ 音乐没有公开可用的云歌单接口，本机收藏已取消。")
 
     def update_like_button(self):
-        try:
-            self.like_btn.setText("  我喜欢 %d" % len(self.like_store()))
-        except Exception:
-            pass
+        self.like_btn.setText("  我喜欢")
 
     def _refresh_hearts(self):
         self.update_like_button()
-        for i in range(self.list_box.count()):
-            w = self.list_box.itemAt(i).widget()
-            if isinstance(w, Row):
-                w._sync_heart()
 
-    def load_like(self):
-        rows = self.like_store()
+    # ---------------- 账号歌单（我喜欢 + 自建歌单）
+    def show_playlists(self):
+        if not getattr(self.qq, "logged_in", False):
+            self.win.show_toast("歌单", "先登录再同步账号歌单", seconds=3)
+            return
+        self.hint.setText("正在读取账号歌单…")
+        job = run_job(lambda sig: self.qq.playlists())
+        job.signals.done.connect(self._on_playlists)
+        job.signals.error.connect(lambda e: self.hint.setText("歌单读取失败：%s" % e))
+
+    def _on_playlists(self, pls):
+        pls = pls or []
+        if not self.songs:
+            self.hint.setText("账号歌单已读取，挑一个打开")
+        menu = QMenu(self)
+        act = menu.addAction("★ 我喜欢")
+        act.triggered.connect(self.load_like)
+        if pls:
+            menu.addSeparator()
+            for p in pls:
+                text = "%s（%d 首）" % (p.get("name") or "-", int(p.get("count") or 0))
+                a = menu.addAction(text)
+                a.triggered.connect(lambda _=False, pid=p.get("id"): self.load_playlist(pid))
+        else:
+            empty = menu.addAction("（账号里没读到可用的歌单）")
+            empty.setEnabled(False)
+        menu.exec(self.plist_btn.mapToGlobal(self.plist_btn.rect().bottomLeft()))
+
+    def load_playlist(self, pid):
+        self.hint.setText("正在打开歌单…")
+        job = run_job(lambda sig: self.qq.playlist_songs(pid))
+        job.signals.done.connect(self._on_playlist)
+        job.signals.error.connect(lambda e: self.hint.setText("歌单打开失败：%s" % e))
+
+    def _on_playlist(self, rows):
+        rows = rows or []
         if not rows:
             self._fill([], "")
-            self.hint.setText("「我喜欢」还没有歌：在列表里点 ♡ 收藏")
+            self.hint.setText("这个歌单是空的，或者接口没返回歌")
             return
         self._fill(rows, "")
-        self.hint.setText("我喜欢 · 共 %d 首（本地收藏）" % len(rows))
-
+        self.hint.setText("歌单 · 共 %d 首，点「播放」开始听" % len(rows))
     # ---------------- 搜索
     def do_search(self):
         keyword = self.search.text().strip()
@@ -551,7 +559,7 @@ class NativeQQPage(QWidget):
         if not albummid:
             cb(None)
             return
-        size = 68 if size <= 70 else (150 if size <= 200 else 300)
+        size = 68 if size <= 70 else (150 if size <= 200 else (300 if size <= 400 else 800))
         key = (albummid, size)
         pm = self._cover_cache.get(key)
         if pm is not None:

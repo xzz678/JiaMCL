@@ -2,11 +2,11 @@
 import os
 import sys
 
-from PySide6.QtCore import (QEasingCurve, QPointF, QPropertyAnimation, Qt,
-                            QTimer)
+from PySide6.QtCore import (QEvent, QEasingCurve, QPoint, QPointF,
+                            QPropertyAnimation, QRectF, Qt, QTimer)
 from PySide6.QtGui import (QColor, QLinearGradient, QPainter, QPainterPath,
-                           QPixmap)
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout,
+                           QPixmap, QRadialGradient)
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout,
                                QGraphicsOpacityEffect, QLabel, QPushButton,
                                QStackedWidget, QVBoxLayout, QWidget)
 
@@ -14,12 +14,12 @@ from core import meta
 from core.plat import IS_MAC
 from core.config import APP_TITLE, VERSION, cfg
 
-from .pages import DownloadPage, HomePage, SettingsPage
+from .pages import DownloadPage, HomePage, ModsPage, MorePage, SettingsPage
 from .pages_extra import ContentPage, OnlinePage, SkinPage
-from .instance_page import InstancePage
+from .minimal import MinimalWindow
 from .music_native import NativeQQPage
 from . import theme as _theme
-from .theme import (PAGE_BG, PRIMARY, PRIMARY_DARK, Avatar,
+from .theme import (BORDER, INK, MUTED, PAGE_BG, PRIMARY, PRIMARY_DARK, Avatar,
                     Card, make_icon, with_shadow)
 from .workers import run_job
 
@@ -41,35 +41,11 @@ def logo_pixmap(size: int) -> QPixmap:
 
 
 class Root(QWidget):
-    """浅色圆角背景（纯色，不用渐变）。"""
+    """背景层已交给主窗口绘制壁纸，Root 自身保持透明。"""
 
     def paintEvent(self, event):  # noqa: N802
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        rect = self.rect().adjusted(0, 0, -1, -1)
-        path = QPainterPath()
-        path.addRoundedRect(rect.x(), rect.y(), rect.width(), rect.height(), 16, 16)
-        if _theme.GLASS:
-            g = QLinearGradient(rect.topLeft(), rect.bottomRight())
-            g.setColorAt(0.0, QColor("#FFFFFF"))
-            g.setColorAt(0.28, QColor(_theme.PRIMARY_SOFT).lighter(101))
-            g.setColorAt(0.62, QColor(_theme.PRIMARY_SOFT).lighter(94))
-            tint = QColor(_theme.PRIMARY_LIGHT)
-            tint.setAlpha(150)
-            g.setColorAt(1.0, tint)
-            p.fillPath(path, g)
-            p.setClipPath(path)
-            # 静态只留一层很淡的顶部提亮，动效交给 GlassBlobs
-            top = QLinearGradient(rect.topLeft(), QPointF(rect.center().x(), rect.center().y()))
-            t0 = QColor(255, 255, 255, 90)
-            t1 = QColor(255, 255, 255, 0)
-            top.setColorAt(0.0, t0)
-            top.setColorAt(1.0, t1)
-            p.fillRect(rect, top)
-        else:
-            p.fillPath(path, QColor(PAGE_BG))
-        p.setPen(QColor("#E4E8EF"))
-        p.drawPath(path)
+        p.fillRect(self.rect(), Qt.transparent)
         p.end()
 
 
@@ -83,23 +59,27 @@ class TitleBar(QWidget):
         lay.setContentsMargins(22, 0, 12, 0)
         lay.setSpacing(6)
         title = QLabel("JiaMCL  ·  MINECRAFT LAUNCHER")
-        title.setStyleSheet("color:#98A2B3; font-size:10.5px; letter-spacing:1.5px;")
+        title.setStyleSheet("color:rgba(255,255,255,180); font-size:10.5px; letter-spacing:1.5px;")
         lay.addWidget(title)
         lay.addStretch(1)
         self.account_btn = QPushButton("  登录")
-        self.account_btn.setObjectName("Ghost")
         self.account_btn.setCursor(Qt.PointingHandCursor)
-        self.account_btn.setIcon(make_icon("user", _theme.PRIMARY_DARK, 14))
+        self.account_btn.setIcon(make_icon("user", "#FFFFFF", 14))
         self.account_btn.setFixedHeight(28)
         self.account_btn.setToolTip("登录 / 注册 JiaMC 账号")
+        self.account_btn.setStyleSheet(
+            "QPushButton{color:rgba(255,255,255,210); background:rgba(255,255,255,14);"
+            "border:none; border-radius:10px;}")
         self.account_btn.clicked.connect(win.open_account)
         lay.addWidget(self.account_btn)
         self.ai_btn = QPushButton("  AI 助手")
-        self.ai_btn.setObjectName("Ghost")
         self.ai_btn.setCursor(Qt.PointingHandCursor)
-        self.ai_btn.setIcon(make_icon("ai", _theme.PRIMARY_DARK, 14))
+        self.ai_btn.setIcon(make_icon("ai", "#FFFFFF", 14))
         self.ai_btn.setFixedHeight(28)
         self.ai_btn.setToolTip("内置 AI：聊天 / 翻译模组英文 / 启动排错（不用填 Key）")
+        self.ai_btn.setStyleSheet(
+            "QPushButton{color:rgba(255,255,255,210); background:rgba(255,255,255,14);"
+            "border:none; border-radius:10px;}")
         self.ai_btn.clicked.connect(win.open_ai)
         lay.addWidget(self.ai_btn)
         lay.addSpacing(4)
@@ -136,94 +116,69 @@ class TitleBar(QWidget):
 
 
 class Sidebar(QWidget):
-    ITEMS = [("启动", "play"), ("实例", "pack"), ("版本", "download"),
+    ITEMS = [("启动", "play"), ("版本", "download"),
              ("资源", "mods"), ("音乐", "music"),
-             ("联机", "globe"), ("皮肤", "user"), ("设置", "settings")]
+             ("联机", "globe"), ("皮肤", "user"), ("更多", "pack"),
+             ("设置", "settings")]
 
     def __init__(self, win):
         super().__init__(win)
         self.win = win
-        self.setFixedWidth(216)
+        self.setFixedWidth(72)
         self.setObjectName("Sidebar")
-        self.setStyleSheet(
-            "#Sidebar{background:#FFFFFF;"
-            "border-top-left-radius:16px; border-bottom-left-radius:16px;"
-            "border-right:1px solid #EFF2F7;}"
-        )
+        self.setStyleSheet("#Sidebar{background:transparent;}")
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(18, 22, 18, 18)
-        lay.setSpacing(6)
+        lay.setContentsMargins(14, 18, 14, 14)
+        lay.setSpacing(10)
 
-        # Logo（图标 + 两行文字整体居中，文字在自身块内居中）
-        logo_row = QHBoxLayout()
-        logo_row.setSpacing(11)
-        logo = QLabel()
-        logo.setFixedSize(38, 38)
-        logo.setAlignment(Qt.AlignCenter)
-        logo.setPixmap(logo_pixmap(38))
-        logo.setStyleSheet("background:transparent;")
-        logo_row.addWidget(logo)
-        text_box = QVBoxLayout()
-        text_box.setSpacing(1)
-        text_box.setContentsMargins(0, 0, 0, 0)
-        self.name_label = QLabel(APP_TITLE)
-        self.name_label.setStyleSheet(
-            f"font-size:17px; font-weight:800; color:{_theme.PRIMARY}; letter-spacing:0.5px;")
-        sub = QLabel("MINECRAFT LAUNCHER")
-        sub.setStyleSheet("font-size:8px; color:#A6AEBB; letter-spacing:1.2px;")
-        text_box.addWidget(self.name_label)
-        text_box.addWidget(sub)
-        logo_row.addLayout(text_box)
-        logo_row.addStretch(1)
-        lay.addLayout(logo_row)
-        lay.addSpacing(22)
+        # 顶部头像（点开账号）
+        self.avatar = Avatar("S", 42)
+        self.avatar.setCursor(Qt.PointingHandCursor)
+        self.avatar.setToolTip("账号")
+        self.avatar.installEventFilter(self)
+        lay.addWidget(self.avatar, 0, Qt.AlignHCenter)
 
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
         self.buttons = []
         for idx, (text, icon) in enumerate(self.ITEMS):
-            b = QPushButton("   " + text)
+            b = QPushButton()
             b.setObjectName("NavItem")
             b.setCheckable(True)
             b.setCursor(Qt.PointingHandCursor)
-            b.setIcon(make_icon(icon, "#8B95A3", 18))
+            b.setFixedSize(44, 44)
+            b.setToolTip(text)
+            b.setIcon(make_icon(icon, "#FFFFFF", 19))
+            b.setStyleSheet(self._nav_qss(False))
             b.clicked.connect(lambda _=False, i=idx: self.win.goto_page(i))
             b.toggled.connect(
-                lambda checked, bb=b, nm=icon: bb.setIcon(
-                    make_icon(nm, PRIMARY_DARK if checked else "#8B95A3", 18)
-                )
-            )
+                lambda checked, bb=b, ic=icon: (
+                    bb.setIcon(make_icon(ic, "#FFFFFF", 19)),
+                    bb.setStyleSheet(self._nav_qss(checked))))
+            _theme.add_press_bounce(b)
             self.group.addButton(b, idx)
-            lay.addWidget(b)
+            lay.addWidget(b, 0, Qt.AlignHCenter)
             self.buttons.append(b)
         self.buttons[0].setChecked(True)
 
         lay.addStretch(1)
-
-        # 用户卡片
-        card = Card(soft=False, shadow=False, radius=12, fill="#FAFBFC", border="#EFF2F7")
-        cl = QHBoxLayout(card)
-        cl.setContentsMargins(11, 10, 11, 10)
-        cl.setSpacing(9)
-        self.avatar = Avatar("S", 34)
-        cl.addWidget(self.avatar)
-        box = QVBoxLayout()
-        box.setSpacing(0)
-        self.user_label = QLabel("Steve")
-        self.user_label.setStyleSheet("font-size:12.5px; font-weight:600;")
-        self.mode_label = QLabel("离线登录")
-        self.mode_label.setStyleSheet("font-size:10px; color:#98A2B3;")
-        box.addWidget(self.user_label)
-        box.addWidget(self.mode_label)
-        cl.addLayout(box)
-        cl.addStretch(1)
-        lay.addWidget(card)
-        lay.addSpacing(8)
-        ver = QLabel(f"v{VERSION} · 不分发游戏文件")
+        self.user_label = QLabel("")
+        self.mode_label = QLabel("")
+        ver = QLabel(f"v{VERSION}")
         ver.setAlignment(Qt.AlignCenter)
-        ver.setWordWrap(True)
-        ver.setStyleSheet("color:#B6BEC9; font-size:9.5px;")
+        ver.setStyleSheet("color:rgba(255,255,255,150); font-size:9px;")
         lay.addWidget(ver)
+
+    @staticmethod
+    def _nav_qss(checked):
+        bg = "rgba(255,255,255,32)" if checked else "rgba(255,255,255,12)"
+        return ("QPushButton{background:%s; border:none; border-radius:14px;}"
+                "QPushButton:hover{background:rgba(255,255,255,26);}" % bg)
+
+    def eventFilter(self, obj, event):
+        if obj is self.avatar and event.type() == QEvent.MouseButtonRelease:
+            self.win.open_account()
+        return super().eventFilter(obj, event)
 
     def refresh_user(self):
         acc = cfg.get("account") or {}
@@ -254,11 +209,8 @@ class Sidebar(QWidget):
         job.signals.error.connect(lambda _e: None)
 
     def retint(self):
-        self.name_label.setStyleSheet(
-            f"font-size:17px; font-weight:800; color:{_theme.PRIMARY}; letter-spacing:0.5px;")
-        for idx, (_, icon) in enumerate(self.ITEMS):
-            b = self.buttons[idx]
-            b.setIcon(make_icon(icon, PRIMARY_DARK if b.isChecked() else "#8B95A3", 18))
+        for b in self.buttons:
+            b.setStyleSheet(self._nav_qss(b.isChecked()))
 
     def select(self, index):
         if 0 <= index < len(self.buttons):
@@ -275,13 +227,13 @@ class MainWindow(QWidget):
         else:
             self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window)
             self.setAttribute(Qt.WA_TranslucentBackground)
-        self.resize(1200, 770)
-        self.setMinimumSize(980, 640) if IS_MAC else self.setMinimumSize(1080, 700)
+        self.resize(850, 540)
+        self.setMinimumSize(850, 540)
         scr = QApplication.primaryScreen()
         if scr is not None:
             g = scr.availableGeometry()
-            w = max(self.minimumWidth(), min(1200, g.width() - 80))
-            h = max(self.minimumHeight(), min(770, g.height() - 80))
+            w = max(self.minimumWidth(), min(850, g.width() - 80))
+            h = max(self.minimumHeight(), min(540, g.height() - 80))
             self.resize(w, h)
             self.move(g.x() + (g.width() - w) // 2, g.y() + (g.height() - h) // 2)
 
@@ -290,14 +242,13 @@ class MainWindow(QWidget):
         self._progress_toasts = {}
         self._manifest_loading = False
         self._manifest_cbs = []
+        self._wallpaper_pm = None
+        self._wallpaper_path = ""
 
         outer = QVBoxLayout(self)
-        if IS_MAC:
-            outer.setContentsMargins(0, 0, 0, 0)
-        else:
-            outer.setContentsMargins(14, 14, 14, 14)
+        self._outer = outer
+        outer.setContentsMargins(0, 0, 0, 0)
         self.root = Root()
-        with_shadow(self.root, blur=24, dy=6, color=(90, 105, 130, 40))
         outer.addWidget(self.root)
 
         # 灵动视效的漂移光斑，垫在所有内容下面
@@ -329,7 +280,6 @@ class MainWindow(QWidget):
         cl.addWidget(self.stack)
 
         self.home = HomePage(self)
-        self.instances = InstancePage(self)
         self.download = DownloadPage(self)
         self.content = ContentPage(self)
         self.music_page = NativeQQPage(self)
@@ -339,19 +289,84 @@ class MainWindow(QWidget):
         self.music_hub = MusicHub(self, self.music_page, self.netease_page)
         self.online = OnlinePage(self)
         self.skin = SkinPage(self)
+        self.more = MorePage(self)
         self.settings = SettingsPage(self)
-        for page in (self.home, self.instances, self.download, self.content,
-                     self.music_hub, self.online, self.skin, self.settings):
+        for page in (self.home, self.download, self.content,
+                     self.music_hub, self.online, self.skin, self.more,
+                     self.settings):
             self.stack.addWidget(page)
+
+        # 极简首页：独立无边框窗口，进入极简时把整个主窗口藏起来（不再叠在主界面上）
+        self._content_box = content
+        self._content_lay = cl
+        self.min_win = None
+        self._minimal_on = False
 
         self.sidebar.refresh_user()
         self.refresh_site_account()
         self.ensure_manifest()
         self._init_music()
+        self.reload_wallpaper()
         # 启动 2 秒后静默查一次新版本（设置过服务器地址才查）
         self._updating = False
         self._upd_job = None
         QTimer.singleShot(2000, lambda: self.check_update(silent=True))
+        if cfg.get("minimal_home"):
+            QTimer.singleShot(0, lambda: self.set_minimal(True))
+
+    def showEvent(self, event):  # noqa: N802
+        # 无边框 + 透明背景的窗首次布局可能塌到内容 sizeHint，这里在真正
+        # 显示后再强制一次 850×540 居中，避免「刚打开偏小、点一下才变大」。
+        super().showEvent(event)
+        if not getattr(self, "_size_locked", False):
+            self._size_locked = True
+            scr = QApplication.primaryScreen()
+            if scr is not None:
+                g = scr.availableGeometry()
+                w = max(self.minimumWidth(), min(850, g.width() - 80))
+                h = max(self.minimumHeight(), min(540, g.height() - 80))
+                self.resize(w, h)
+                self.move(g.x() + (g.width() - w) // 2,
+                          g.y() + (g.height() - h) // 2)
+
+    # ---------- 壁纸 ----------
+    def reload_wallpaper(self):
+        path = str(cfg.get("wallpaper") or "")
+        pm = None
+        if path and os.path.exists(path):
+            loaded = QPixmap(path)
+            if not loaded.isNull():
+                pm = loaded
+        self._wallpaper_pm = pm
+        self._wallpaper_path = path
+        self.update()
+
+    def paintEvent(self, event):  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        rect = self.rect()
+        # 窗口自身外角裁成圆角：壁纸/渐变/压暗层都只画在圆角路径内，
+        # 四个外角保持透明透出桌面，不再是硬直角矩形。
+        win_path = QPainterPath()
+        win_path.addRoundedRect(QRectF(rect), 18, 18)
+        p.setClipPath(win_path)
+        pm = self._wallpaper_pm
+        if pm is not None and not pm.isNull():
+            scaled = pm.scaled(rect.size(), Qt.KeepAspectRatioByExpanding,
+                               Qt.SmoothTransformation)
+            x = (rect.width() - scaled.width()) // 2
+            y = (rect.height() - scaled.height()) // 2
+            p.drawPixmap(x, y, scaled)
+        else:
+            top, mid, bottom = _theme.bg_colors()
+            g = QLinearGradient(0, 0, 0, rect.height())
+            g.setColorAt(0.0, QColor(top))
+            g.setColorAt(0.55, QColor(mid))
+            g.setColorAt(1.0, QColor(bottom))
+            p.fillRect(rect, g)
+        # 压暗一层，保证白字看得清
+        p.fillRect(rect, QColor(8, 18, 30, 55))
+        p.end()
 
     # ---------- 本地音乐浮标 ----------
     def _init_music(self):
@@ -567,7 +582,7 @@ class MainWindow(QWidget):
             self.home.refresh()
         except Exception:
             pass
-        for page in (self.instances, self.download, self.content, self.online, self.skin):
+        for page in (self.download, self.content, self.online, self.skin, self.more):
             try:
                 if hasattr(page, "reload"):
                     page.reload()
@@ -589,19 +604,33 @@ class MainWindow(QWidget):
                     pass
         if hasattr(self, "music"):
             self.music.update()   # 浮标配色跟着主题走
+        # 极简窗可能正开着，主题色也得跟着换，否则切回去还是旧配色
+        try:
+            if self.min_win is not None:
+                self.min_win.page.apply_theme()
+        except Exception:
+            pass
         for w in self.findChildren(Card):
             w.update()
         self.update()
 
     def _fade_in(self, page):
-        """切页淡入，让界面更有灵动弹入感。"""
+        """切页淡入：轻量、不与布局打架，避免整页 offscreen 重绘造成卡顿。"""
         if page is None:
             return
         try:
+            # 上一轮动画还在跑就先停掉，避免叠加
+            for attr in ("_fade_anim",):
+                old = getattr(page, attr, None)
+                if old is not None:
+                    try:
+                        old.stop()
+                    except Exception:
+                        pass
             eff = QGraphicsOpacityEffect(page)
             page.setGraphicsEffect(eff)
             anim = QPropertyAnimation(eff, b"opacity", page)
-            anim.setDuration(240)
+            anim.setDuration(170)
             anim.setStartValue(0.35)
             anim.setEndValue(1.0)
             anim.setEasingCurve(QEasingCurve.OutCubic)
@@ -612,13 +641,13 @@ class MainWindow(QWidget):
             pass
 
     # ================= AI 操作层：让 AI 能直接驱动启动器 =================
-    AI_PAGES = {"首页": 0, "启动": 0, "实例": 1, "版本": 2, "下载": 2,
-                "资源": 3, "模组": 3, "音乐": 4, "联机": 5, "皮肤": 6,
-                "设置": 7}
+    AI_PAGES = {"首页": 0, "启动": 0, "版本": 1, "下载": 1,
+                "资源": 2, "模组": 2, "音乐": 3, "联机": 4, "皮肤": 5,
+                "更多": 6, "设置": 7}
 
     def ai_help(self) -> str:
         return ("我能直接操作启动器：\n"
-                "· 打开/切到某页（首页、实例、版本、资源、音乐、联机、皮肤、设置）\n"
+                "· 打开/切到某页（首页、版本、资源、音乐、联机、皮肤、更多、设置）\n"
                 "· 启动游戏 / 关掉游戏\n"
                 "· 搜模组 xxx、下一首、暂停 / 继续播放\n"
                 "· 换主题（樱粉/雾蓝/薄荷/暖沙）、开/关灵动视效\n"
@@ -722,32 +751,156 @@ class MainWindow(QWidget):
 
         return False, ""
 
+    def set_minimal(self, on=True, persist=False):
+        """极简模式：开一个新的无边框极简窗口，然后把主窗口整个藏起来。"""
+        on = bool(on)
+        if persist:
+            cfg["minimal_home"] = on
+            cfg.save()
+        if on:
+            if getattr(self, "_minimal_on", False) and self.min_win is not None:
+                # 已经在极简里了：只把窗口提到前面，别重复建窗/重复隐藏
+                self.min_win.show()
+                self.min_win.raise_()
+                self.min_win.activateWindow()
+                return
+            self._open_minimal()
+        else:
+            if not getattr(self, "_minimal_on", False):
+                # 已经回到完整界面：只把主窗口提到前面，别再把边距/布局重置一遍
+                self.show()
+                self.raise_()
+                self.activateWindow()
+                return
+            self._close_minimal()
+
+    @property
+    def minimal(self):
+        """兼容旧引用：返回极简页本身（未创建过就是 None）。"""
+        return self.min_win.page if self.min_win is not None else None
+
+    def exit_minimal(self):
+        self.set_minimal(False)
+
+    def exit_minimal_and_goto(self, page):
+        """退出极简窗口并跳到主界面某一页（设置这类页只在主界面里有）。"""
+        self.set_minimal(False)
+        QTimer.singleShot(0, lambda: self.goto_page(page))
+
+    def _open_minimal(self):
+        if self.min_win is None:
+            self.min_win = MinimalWindow(self)
+        self._minimal_on = True
+        try:
+            self.min_win.setGeometry(self.geometry())
+            if self.isMaximized():
+                self.min_win.showMaximized()
+            else:
+                self.min_win.show()
+            self.min_win.page.refresh()
+            # 悬浮按钮跟着搬到极简窗，别留在一个已经藏起来的窗口上
+            self._reparent_dots(self.min_win)
+            self._place_dots_on(self.min_win)
+        except Exception:
+            pass
+        # 主窗口的流光动画停掉，省得藏在后台还在定时重绘
+        try:
+            self.blobs.set_active(False)
+        except Exception:
+            pass
+        self.hide()
+
+    def _close_minimal(self):
+        self._minimal_on = False
+        try:
+            if self.min_win is not None:
+                self.min_win.hide()
+        except Exception:
+            pass
+        self.show()
+        try:
+            self.titlebar.setVisible(True)
+            self.sidebar.setVisible(True)
+            self.stack.setVisible(True)
+            self.root.flat = False
+            self.root.update()
+            if not IS_MAC:
+                self._outer.setContentsMargins(14, 14, 14, 14)
+            self._content_lay.setContentsMargins(22, 6, 22, 18)
+            self._reparent_dots(self)
+            self._place_music()
+        except Exception:
+            pass
+        try:
+            self.apply_visual_fx()
+        except Exception:
+            pass
+        self.raise_()
+        self.activateWindow()
+
+    def _reparent_dots(self, target):
+        """音乐浮标 / AI 头像在两个窗口间搬家。"""
+        for name in ("music", "ai_dot"):
+            d = getattr(self, name, None)
+            if d is None:
+                continue
+            try:
+                was = d.isVisible()
+                d.setParent(target)
+                if was or name == "music":
+                    d.show()
+                d.raise_()
+            except Exception:
+                pass
+
+    def _place_dots_on(self, window):
+        if window is None:
+            return
+        for name in ("music", "ai_dot"):
+            d = getattr(self, name, None)
+            if d is None:
+                continue
+            try:
+                if d.parentWidget() is window:
+                    d.move(max(0, window.width() - d.width() - 34),
+                           max(0, window.height() - d.height() - 34))
+                    d.raise_()
+            except Exception:
+                pass
+
     def goto_page(self, index):
         if index < 0 or index >= self.stack.count():
             return
+        if getattr(self, "_minimal_on", False):
+            self.set_minimal(False)
         self.stack.setCurrentIndex(index)
         self.sidebar.select(index)
         self._fade_in(self.stack.widget(index))
         self._place_music()
         page = self.stack.widget(index)
-        try:
-            if page is self.home:
-                self.home.refresh()
-            elif page is self.instances:
-                self.instances.refresh()
-            elif page is self.download:
-                if not self.manifest:
-                    self.ensure_manifest(lambda _: self.download.rebuild())
-            elif page is self.content:
-                self.content.refresh()
-            elif page is self.music_hub:
-                self.music_hub.refresh()
-            elif page is self.online:
-                self.online.refresh()
-            elif page is self.skin:
-                self.skin.refresh()
-        except Exception:
-            pass
+
+        def _refresh():
+            try:
+                if page is self.home:
+                    self.home.refresh()
+                elif page is self.download:
+                    if not self.manifest:
+                        self.ensure_manifest(lambda _: self.download.rebuild())
+                elif page is self.content:
+                    self.content.refresh()
+                elif page is self.music_hub:
+                    self.music_hub.refresh()
+                elif page is self.online:
+                    self.online.refresh()
+                elif page is self.skin:
+                    self.skin.refresh()
+                elif page is self.more:
+                    self.more.refresh()
+            except Exception:
+                pass
+
+        # 刷新推迟到下一帧：先把页面切换和动画画出来，避免主线程被磁盘/网络 IO 卡住
+        QTimer.singleShot(0, _refresh)
 
     # ---------- 版本清单 ----------
     def ensure_manifest(self, callback=None):

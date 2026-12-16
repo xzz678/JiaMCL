@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import instances, net
 from . import mods as mods_api
-from .config import DATA_DIR
+from .config import DATA_DIR, cfg
 
 LOADER_KEYS = ("fabric-loader", "forge", "neoforge", "quilt-loader")
 
@@ -112,7 +112,7 @@ def install_file(pack, mc_version: str = "", on_progress=None, on_log=None,
 
         deps = index.get("dependencies") or {}
         game_version = deps.get("minecraft") or mc_version
-        loader, _loader_ver = _loader_of(deps)
+        loader, loader_ver = _loader_of(deps)
 
         name = index.get("name") or name_hint or pack.stem
         inst = instances.create(
@@ -155,9 +155,28 @@ def install_file(pack, mc_version: str = "", on_progress=None, on_log=None,
     for sub in ("mods", "resourcepacks", "shaderpacks", "saves"):
         (root / sub).mkdir(parents=True, exist_ok=True)
 
-    try:
-        instances.sync_config()
-    except Exception:
-        pass
+    # 安装该实例需要的原版版本与加载器，保证实例可以直接启动
+    installed_vid = game_version
+    if game_version:
+        try:
+            from . import install, loaders
+            log(f"[实例] 安装 {game_version} 核心…")
+            install.install_version(game_version, on_progress=prog, on_log=log,
+                                    game_dir=str(root))
+            if loader:
+                log(f"[实例] 安装 {loader} {loader_ver or ''}…")
+                installed_vid = loaders.install(
+                    loader, game_version, loader_ver, on_progress=prog, on_log=log,
+                    game_dir=str(root))
+        except Exception as e:  # noqa: BLE001
+            log(f"[实例] 版本/加载器安装跳过：{e}")
+
+    # 激活新实例：启动目录切到实例目录，版本指向刚装好的版本
+    instances.update(inst["id"], version=installed_vid, loader=loader)
+    instances.set_current(inst["id"])
+    cfg["game_dir"] = str(root)
+    cfg["last_version"] = installed_vid
+    cfg.save()
+
     prog(1.0, "完成")
     return instances.get(inst["id"]) or inst

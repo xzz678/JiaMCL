@@ -5,10 +5,15 @@ import time
 import uuid
 from pathlib import Path
 
-from .config import DATA_DIR, cfg
+from .config import DATA_DIR, cfg, DEFAULT_GAME_DIR
 
 INST_ROOT = DATA_DIR / "instances"
 INDEX = INST_ROOT / "instances.json"
+
+
+def root_dir() -> Path:
+    """实例根目录：放在所选启动文件夹下（PCL 式独立实例，不埋在 AppData）。"""
+    return Path(cfg.get("game_dir") or DEFAULT_GAME_DIR) / "instances"
 SUBDIRS = ("mods", "resourcepacks", "shaderpacks", "saves", "config", "datapacks",
            "crash-reports", "logs", "screenshots")
 
@@ -91,7 +96,7 @@ def ensure_layout(path: Path) -> None:
 def create(name: str, version: str = "", loader: str = "", icon: str = "",
            note: str = "", base_dir: str = "") -> dict:
     iid = "i" + uuid.uuid4().hex[:8]
-    d = Path(base_dir) if base_dir else INST_ROOT / iid
+    d = Path(base_dir) if base_dir else root_dir() / iid
     ensure_layout(d)
     inst = {"id": iid, "name": name or "新实例", "version": version, "loader": loader,
             "loader_version": "", "dir": str(d), "icon": icon, "note": note,
@@ -138,14 +143,18 @@ def duplicate(iid: str, new_name: str = "") -> dict:
 
 def delete(iid: str, remove_files: bool = True) -> None:
     data = load()
+    target = next((i for i in data["instances"] if i["id"] == iid), {})
     data["instances"] = [i for i in data["instances"] if i["id"] != iid]
     if data.get("current") == iid:
         data["current"] = data["instances"][0]["id"] if data["instances"] else ""
     save(data)
-    if remove_files and iid != "default":
-        d = INST_ROOT / iid
-        if d.exists() and str(d).startswith(str(INST_ROOT)):
-            shutil.rmtree(d, ignore_errors=True)
+    if remove_files and iid != "default" and target:
+        d = Path(target.get("dir") or (root_dir() / iid))
+        try:
+            if d.exists() and str(d).startswith(str(root_dir())):
+                shutil.rmtree(d, ignore_errors=True)
+        except Exception:
+            pass
 
 
 def sync_config() -> None:

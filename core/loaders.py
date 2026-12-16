@@ -1,11 +1,11 @@
 """模组加载器：Fabric / Quilt / Forge / NeoForge / OptiFine。"""
+import json
 import subprocess
 import urllib.request
 from pathlib import Path
 
-from . import meta
+from . import install, meta
 from .config import cfg
-from .install import install_version
 from .net import get_json
 
 QUILT = "https://meta.quiltmc.org/v3"
@@ -33,7 +33,8 @@ def fabric_loaders(mc_version: str) -> list:
         return []
 
 
-def install_fabric(mc_version: str, loader: str = "", on_progress=None, on_log=None):
+def install_fabric(mc_version: str, loader: str = "", on_progress=None, on_log=None,
+                  game_dir: str = ""):
     log = on_log or (lambda *_: None)
     loader = loader or (fabric_loaders(mc_version) or [""])[0]
     if not loader:
@@ -41,8 +42,9 @@ def install_fabric(mc_version: str, loader: str = "", on_progress=None, on_log=N
     log(f"[Fabric] 安装 {mc_version} + loader {loader}")
     profile = meta.fabric_profile(mc_version, loader)
     vid = profile.get("id") or f"fabric-loader-{loader}-{mc_version}"
-    install_version(vid, on_progress=on_progress, on_log=on_log,
-                            use_mirror=bool(cfg.get("use_mirror", True)), vj=profile)
+    install.install_version(vid, on_progress=on_progress, on_log=on_log,
+                            use_mirror=bool(cfg.get("use_mirror", True)), vj=profile,
+                            game_dir=game_dir)
     return vid
 
 
@@ -60,7 +62,8 @@ def quilt_loaders(mc_version: str) -> list:
     return out
 
 
-def install_quilt(mc_version: str, loader: str = "", on_progress=None, on_log=None):
+def install_quilt(mc_version: str, loader: str = "", on_progress=None, on_log=None,
+                  game_dir: str = ""):
     log = on_log or (lambda *_: None)
     loader = loader or (quilt_loaders(mc_version) or [""])[0]
     if not loader:
@@ -68,8 +71,9 @@ def install_quilt(mc_version: str, loader: str = "", on_progress=None, on_log=No
     log(f"[Quilt] 安装 {mc_version} + loader {loader}")
     profile = get_json(f"{QUILT}/versions/loader/{mc_version}/{loader}/profile/json")
     vid = profile.get("id") or f"quilt-loader-{loader}-{mc_version}"
-    install_version(vid, on_progress=on_progress, on_log=on_log,
-                            use_mirror=bool(cfg.get("use_mirror", True)), vj=profile)
+    install.install_version(vid, on_progress=on_progress, on_log=on_log,
+                            use_mirror=bool(cfg.get("use_mirror", True)), vj=profile,
+                            game_dir=game_dir)
     return vid
 
 
@@ -358,9 +362,9 @@ def install_optifine(jar_path: str, mc_version: str, on_log=None):
 def install(loader: str, mc_version: str, version: str = "", java_path: str = "",
             on_progress=None, on_log=None, game_dir: str = "") -> str:
     if loader == "fabric":
-        return install_fabric(mc_version, version, on_progress, on_log)
+        return install_fabric(mc_version, version, on_progress, on_log, game_dir=game_dir)
     if loader == "quilt":
-        return install_quilt(mc_version, version, on_progress, on_log)
+        return install_quilt(mc_version, version, on_progress, on_log, game_dir=game_dir)
     if loader == "forge":
         return install_forge(mc_version, version, on_progress, on_log, game_dir=game_dir)
     if loader == "neoforge":

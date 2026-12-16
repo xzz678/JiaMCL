@@ -46,8 +46,7 @@ docs(handover): 补充 1.8.4 版本号不一致说明
 
 ## Issue 规范
 
-- 应用内入口优先：崩溃弹窗「提交议题」或「设置 → 关于 → 问题反馈」，会自动生成脱敏报告（版本 / 系统 / 账号类型 / 日志尾部，令牌与用户名路径自动打码）并跳转到对应表单
-- 手动提 Issue 前先用关键词搜一下有没有重复
+- 提 Issue 前先用关键词搜一下有没有重复
 - 选对模板：`Bug 报告` / `功能建议`，两者都不合适的选空白（已关闭，请选模板）
 - Bug 报告必须包含：版本号（界面左下角或设置页可见）、Windows 版本、复现步骤、报错截图或日志
 - 日志位置：`%APPDATA%\JiaMCL\logs\`
@@ -67,32 +66,32 @@ git checkout main
 git pull
 
 # 2. 改版本号（三处都要改！）
-#    core/config.py  ->  VERSION = "0.2.1"
-#    main.py         ->  SetCurrentProcessExplicitAppUserModelID("JiaMCL.0.2.1")
-#    CHANGELOG.md    ->  新增 [0.2.1] - YYYY-MM-DD 小节
+#    core/config.py  ->  VERSION = "1.8.6"
+#    main.py         ->  SetCurrentProcessExplicitAppUserModelID("JiaMCL.1.8.6")
+#    CHANGELOG.md    ->  新增 [1.8.6] - YYYY-MM-DD 小节
 
 # 3. 提交并推送
 git add -A
-git commit -m "chore(release): 0.2.1"
+git commit -m "chore(release): 1.8.6"
 git push origin main
 
-# 4. 等 main 上 CI 变绿（Artifact 能下到 JiaMCL-0.2.1.exe）
+# 4. 等 main 上 Build 变绿（Artifact 能下到 JiaMCL-1.8.6.exe）
 
 # 5. 打标签触发发布
-git tag v0.2.1
-git push origin v0.2.1
+git tag v1.8.6
+git push origin v1.8.6
 
-# 6. CI 会校验 tag == VERSION 与 CHANGELOG 章节，然后自动建 Release（说明取自 CHANGELOG）并上传 exe + sha256
+# 6. CI 会校验 tag == VERSION，然后自动建 Release 并上传 exe + sha256
 #    校验失败会直接红，说明第 2 步漏改了
 ```
 
-发布后同步 `server/version.json`，老用户才会收到更新提示。**这一步 CI 已自动化**：Release 发出后，Actions 会用 `tools/ci_sync_version.py` 从 CHANGELOG 取 notes 更新 `version` / `url` / `notes`，并以 `github-actions[bot]` 名义提交回 `main`，盯一眼那次提交即可。本地手动改时格式如下：
+发布后同步 `server/version.json`，老用户才会收到更新提示：
 
 ```json
 {
-  "version": "0.2.1",
+  "version": "1.8.6",
   "notes": "1. xxx\n2. xxx",
-  "url": "https://github.com/xzz678/JiaMCL/releases/download/v0.2.1/JiaMCL-0.2.1.exe",
+  "url": "https://github.com/xzz678/JiaMCL/releases/download/v1.8.6/JiaMCL-1.8.6.exe",
   "force": false
 }
 ```
@@ -122,7 +121,6 @@ git push origin v0.2.1
 
 ## 代码约定
 
-- 提交前本地自查：`ruff check . && python tools/test_issue.py && python tools/ci_docs.py`（CI 上同款，配置在 `ruff.toml`，只挡真错误不卡风格）
 - 网络请求一律放 `ui/workers.py` 的后台任务里，不要在 UI 线程直接 `urlopen`
 - `core/` 不 import PySide6，保持可测试
 - 新增配置项要写进 `core/config.py` 的 `DEFAULTS`，老用户升级时才不会 KeyError

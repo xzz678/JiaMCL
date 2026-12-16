@@ -1,4 +1,5 @@
 """JiaMCL 启动器入口。"""
+import json
 import os
 import sys
 
@@ -9,6 +10,11 @@ def resource_path(rel: str) -> str:
 
 
 def main():
+    # --memory：提权子进程专用参数，跑完按释放量退出码返回，不进界面
+    from core.memory import handle_memory_arg
+    if handle_memory_arg():
+        return
+
     from PySide6.QtGui import QFont, QIcon
     from PySide6.QtWidgets import QApplication
 
@@ -26,7 +32,7 @@ def main():
                 except Exception:
                     ctypes.windll.user32.SetProcessDPIAware()
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-                "JiaMCL.0.2.0"
+                "JiaMCL.1.8.43"
             )
         except Exception:
             pass
@@ -74,6 +80,7 @@ def main():
                 d.show()
                 d.input.setText('e')
                 d.send()
+
                 def _dump():
                     with open(log, 'a', encoding='utf-8') as f:
                         f.write('history=%r busy=%r\n' % (d.history, d.send_btn.text()))
@@ -86,6 +93,35 @@ def main():
 
         QTimer.singleShot(1500, _ai_self_test)
 
+    if os.environ.get('JIAMCL_MINIMAL_TEST'):
+        from PySide6.QtCore import QTimer
+
+        log = os.path.join(os.environ.get('TEMP', '.'), 'jiamcl_minimal_test.log')
+
+        def _min_test():
+            try:
+                win.set_minimal(True)
+            except Exception as e:  # noqa: BLE001
+                with open(log, 'a', encoding='utf-8') as f:
+                    f.write('open error: %r\n' % (e,))
+
+        def _dump_min():
+            try:
+                mn = win.minimal
+                with open(log, 'a', encoding='utf-8') as f:
+                    f.write('minimal=%r sidebar=%r stack=%r name=%r verify=%r '
+                            'launch=%r versions=%d btn=%r\n'
+                            % (mn.isVisible(), win.sidebar.isVisible(),
+                               win.stack.isVisible(), mn.name_lb.text(),
+                               mn.verify_lb.text(), mn.launch_tile.sub.text(),
+                               len(mn.versions), mn.launch_tile.big.text()))
+            except Exception as e:  # noqa: BLE001
+                with open(log, 'a', encoding='utf-8') as f:
+                    f.write('dump error: %r\n' % (e,))
+            app.quit()
+
+        QTimer.singleShot(1200, _min_test)
+        QTimer.singleShot(6000, _dump_min)
 
     if os.environ.get('JIAMCL_NETEASE_TEST'):
         from PySide6.QtCore import QTimer
@@ -122,3 +158,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+

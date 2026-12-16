@@ -4,12 +4,15 @@
 配色通过 set_theme() 切换，样式表按当前配色重新生成。
 """
 import math
+import os
 
-from PySide6.QtCore import QPointF, QRectF, QTimer, Qt
-from PySide6.QtGui import (QColor, QFont, QIcon, QImage, QLinearGradient, QRadialGradient,
-                           QPainter, QPainterPath, QPen, QPixmap)
+from PySide6.QtCore import (QEasingCurve, QPointF, QPropertyAnimation,
+                            QRectF, QSequentialAnimationGroup, QTimer, Qt)
+from PySide6.QtGui import (QColor, QFont, QIcon, QImage, QLinearGradient,
+                           QRadialGradient, QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsDropShadowEffect,
-                               QLabel, QPushButton, QSizePolicy, QWidget)
+                               QGraphicsScale, QLabel, QPushButton, QSizePolicy,
+                               QWidget)
 
 from core.config import DATA_DIR
 from core.plat import font_stack_css, mono_stack_css, ui_font_name
@@ -46,6 +49,41 @@ PALETTES = {
         "primary_soft": "#FBF1EA", "ink": "#2A2320", "muted": "#8E837C",
         "border": "#EFE9E3", "page_bg": "#F8F5F2", "card": "#FFFFFF",
         "swatch": "#C97B4A",
+    },
+    "grass": {
+        "label": "草绿",
+        "primary": "#3FAE4B", "primary_dark": "#2E8537", "primary_light": "#A9DCAE",
+        "primary_soft": "#EEF8EF", "ink": "#1C2A1E", "muted": "#849486",
+        "border": "#E4EFE5", "page_bg": "#F5FAF5", "card": "#FFFFFF",
+        "swatch": "#3FAE4B",
+    },
+    "sky": {
+        "label": "天空",
+        "primary": "#3AA6D8", "primary_dark": "#2A80A8", "primary_light": "#A6D8EC",
+        "primary_soft": "#EDF6FB", "ink": "#182A33", "muted": "#83949D",
+        "border": "#E2EEF4", "page_bg": "#F4F9FC", "card": "#FFFFFF",
+        "swatch": "#3AA6D8",
+    },
+    "gold": {
+        "label": "金黄",
+        "primary": "#D79A24", "primary_dark": "#AD7913", "primary_light": "#EFD29A",
+        "primary_soft": "#FDF6E7", "ink": "#2B2417", "muted": "#948B78",
+        "border": "#F0E8D6", "page_bg": "#FAF7F0", "card": "#FFFFFF",
+        "swatch": "#D79A24",
+    },
+    "dusk": {
+        "label": "暮紫",
+        "primary": "#7A63D0", "primary_dark": "#5D49A8", "primary_light": "#C5BAEC",
+        "primary_soft": "#F2EFFC", "ink": "#231F33", "muted": "#8C87A0",
+        "border": "#E9E5F4", "page_bg": "#F7F5FC", "card": "#FFFFFF",
+        "swatch": "#7A63D0",
+    },
+    "night": {
+        "label": "夜墨",
+        "primary": "#5A6478", "primary_dark": "#434B5C", "primary_light": "#AFB6C4",
+        "primary_soft": "#F0F2F6", "ink": "#1A1F27", "muted": "#8890A0",
+        "border": "#E3E7EE", "page_bg": "#F4F6F9", "card": "#FFFFFF",
+        "swatch": "#5A6478",
     },
 }
 GLASS = False                     # 灵动视效（液态玻璃）开关
@@ -98,7 +136,7 @@ def build_qss(p=None) -> str:
     c = p or _CURRENT
     primary, dark, light = c["primary"], c["primary_dark"], c["primary_light"]
     soft, ink, muted = c["primary_soft"], c["ink"], c["muted"]
-    border, card = c["border"], c["card"]
+    border, page_bg, card = c["border"], c["page_bg"], c["card"]
     hover = QColor(primary).lighter(108).name()
     faint = QColor(primary).lighter(178).name()
     base = f"""
@@ -110,14 +148,14 @@ QWidget {{
 QLabel {{ background: transparent; }}
 
 #Card {{
-    background: {card};
-    border: 1px solid {border};
-    border-radius: 14px;
+    background: transparent;
+    border: none;
+    border-radius: 20px;
 }}
 #CardSoft {{
-    background: #FBFCFE;
-    border: 1px solid #EFF2F7;
-    border-radius: 12px;
+    background: transparent;
+    border: none;
+    border-radius: 18px;
 }}
 #Transparent {{ background: transparent; border: none; }}
 
@@ -368,6 +406,20 @@ def current_theme() -> str:
     return _CURRENT_NAME
 
 
+def bg_colors():
+    """按当前主题配色生成首页内置背景渐变的三段颜色 (顶 / 中 / 底)。
+
+    没有自定义壁纸时，主窗口用这组颜色铺满背景，换主题即换背景。
+    """
+    p = QColor(_CURRENT["primary"])
+    d = QColor(_CURRENT["primary_dark"])
+    ink = QColor(_CURRENT["ink"])
+    top = p.lighter(118)
+    mid = d
+    bottom = ink.darker(138)
+    return top.name(), mid.name(), bottom.name()
+
+
 def theme_names():
     return [(k, v["label"]) for k, v in PALETTES.items()]
 
@@ -504,6 +556,15 @@ def make_icon(name: str, color: str = None, size: int = 20) -> QIcon:
         path.lineTo(s * 0.64, c)
         path.closeSubpath()
         p.drawPath(path)
+    elif name == "fullscreen":
+        m = s * 0.18
+        l = s * 0.16
+        # 左上 / 右上 / 左下 / 右下 四个角
+        for x0, y0, dx, dy in (
+                (m, m, 1, 1), (s - m, m, -1, 1),
+                (m, s - m, 1, -1), (s - m, s - m, -1, -1)):
+            p.drawLine(QPointF(x0, y0), QPointF(x0 + dx * l, y0))
+            p.drawLine(QPointF(x0, y0), QPointF(x0, y0 + dy * l))
     elif name == "download":
         p.drawLine(QPointF(c, s * 0.18), QPointF(c, s * 0.62))
         p.drawLine(QPointF(c, s * 0.62), QPointF(s * 0.3, s * 0.38))
@@ -577,12 +638,6 @@ def make_icon(name: str, color: str = None, size: int = 20) -> QIcon:
         p.drawArc(QRectF(s * 0.2, s * 0.2, s * 0.6, s * 0.6), 60 * 16, 280 * 16)
         p.drawLine(QPointF(s * 0.45, s * 0.12), QPointF(s * 0.74, s * 0.19))
         p.drawLine(QPointF(s * 0.74, s * 0.19), QPointF(s * 0.76, s * 0.46))
-    elif name == "issue":
-        # GitHub 议题：圆圈 + 中心点
-        p.drawEllipse(QRectF(s * 0.18, s * 0.18, s * 0.64, s * 0.64))
-        p.setBrush(QColor(color))
-        p.setPen(Qt.NoPen)
-        p.drawEllipse(QPointF(c, c), s * 0.11, s * 0.11)
     elif name == "ai":
         # 四角星 + 小点，代表 AI
         p.drawLine(QPointF(c, s * 0.16), QPointF(c, s * 0.54))
@@ -600,7 +655,7 @@ def make_icon(name: str, color: str = None, size: int = 20) -> QIcon:
 class Card(QFrame):
     """自绘卡片：不依赖样式表，父容器的 background 设置不会影响它。"""
 
-    def __init__(self, parent=None, soft=False, shadow=False, radius=14,
+    def __init__(self, parent=None, soft=False, shadow=False, radius=20,
                  fill=None, border=None):
         super().__init__(parent)
         self.radius = radius
@@ -608,6 +663,11 @@ class Card(QFrame):
         self._border = QColor(resolve(border if border is not None else
                                       ("#EFF2F7" if soft else BORDER)))
         self.setObjectName("CardSoft" if soft else "Card")
+        # 关掉样式表铺的直角底色/描边：背景和边框完全由 paintEvent 的圆角路径绘制，
+        # 否则 QSS 的方形 background 会在四个圆角处露白，把圆角填平成直角。
+        self.setAttribute(Qt.WA_StyledBackground, False)
+        self.setAutoFillBackground(False)
+        self.setStyleSheet("background: transparent; border: none;")
         if shadow:
             with_shadow(self, blur=16, dy=2, color=(120, 132, 150, 22))
 
@@ -744,7 +804,7 @@ class GradientCard(QFrame):
         super().__init__(parent)
         self.c1 = QColor(resolve(c1))
         self.c2 = QColor(resolve(c2))
-        self.radius = 16
+        self.radius = 20
 
     def paintEvent(self, event):  # noqa: N802
         p = QPainter(self)
@@ -791,8 +851,8 @@ class Avatar(QLabel):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         rect = QRectF(self.rect())
-        # 正方形头像（只留极小圆角，避免直角太硬）
-        r = max(2.0, rect.width() * 0.08)
+        # 正方形头像：圆角幅度和卡片协调，避免直角太硬
+        r = max(6.0, rect.width() * 0.22)
         circle = QPainterPath()
         circle.addRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), r, r)
         if self._pix is not None:
@@ -880,3 +940,25 @@ def icon_button(name, color=None, size=18, text="", obj="Soft", tip=""):
     if tip:
         btn.setToolTip(tip)
     return btn
+
+
+def add_press_bounce(btn):
+    """按压时轻微缩小，再用 OutBack 弹性回弹，增加 Q 弹手感。"""
+    def _bounce():
+        eff = QGraphicsScale(btn)
+        btn.setGraphicsEffect(eff)
+        down = QPropertyAnimation(eff, b"xScale", btn)
+        down.setDuration(80)
+        down.setStartValue(1.0)
+        down.setEndValue(0.95)
+        up = QPropertyAnimation(eff, b"xScale", btn)
+        up.setDuration(180)
+        up.setEasingCurve(QEasingCurve.OutBack)
+        up.setStartValue(0.95)
+        up.setEndValue(1.0)
+        seq = QSequentialAnimationGroup(btn)
+        seq.addAnimation(down)
+        seq.addAnimation(up)
+        btn._bounce_anim = seq
+        seq.start()
+    btn.pressed.connect(_bounce)

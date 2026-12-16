@@ -259,6 +259,96 @@ class QQMusic:
             })
         return out
 
+    # ---------------- 账号「我喜欢」歌单（需登录）
+    def _user_diss(self, size=120) -> list:
+        uin = self.uin
+        q = urllib.parse.urlencode({
+            "hostuin": uin, "uin": uin, "g_tk": 5381, "format": "json",
+            "inCharset": "utf8", "outCharset": "utf-8", "notice": 0,
+            "platform": "yqq.json", "needNewCode": 1, "sin": 0, "size": size,
+            "new_format": 1,
+        })
+        _, body = self._request(
+            "https://c.y.qq.com/rsc/fcgi-bin/fcg_user_created_diss?" + q,
+            headers={"Referer": "https://y.qq.com/"})
+        data = json.loads(body.decode("utf-8", "ignore"))
+        if isinstance(data, dict):
+            if isinstance(data.get("disslist"), list):
+                return data["disslist"]
+            inner = data.get("data") or {}
+            if isinstance(inner, dict) and isinstance(inner.get("disslist"), list):
+                return inner["disslist"]
+        return []
+
+    def _diss_songs(self, dissid, limit=300) -> list:
+        q = urllib.parse.urlencode({
+            "type": 1, "json": 1, "utf8": 1, "onlysong": 0, "new_format": 1,
+            "disstid": dissid, "g_tk": 5381, "loginUin": self.uin, "hostUin": 0,
+            "format": "json", "inCharset": "utf8", "outCharset": "utf-8",
+            "notice": 0, "platform": "yqq.json", "needNewCode": 0,
+        })
+        _, body = self._request(
+            "https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?" + q,
+            headers={"Referer": "https://y.qq.com/"})
+        data = json.loads(body.decode("utf-8", "ignore"))
+        cdlist = (data.get("cdlist") if isinstance(data, dict) else None) or []
+        out = []
+        for cd in cdlist[:1]:
+            for it in (cd.get("songlist") or [])[:limit]:
+                mid = it.get("songmid") or it.get("mid") or ""
+                if not mid:
+                    continue
+                singers = " / ".join((s or {}).get("name", "")
+                                     for s in (it.get("singer") or []))
+                album = it.get("albumname") or ""
+                albummid = it.get("albummid") or ""
+                if isinstance(it.get("album"), dict):
+                    album = it["album"].get("name") or album
+                    albummid = it["album"].get("mid") or albummid
+                out.append({
+                    "mid": mid,
+                    "name": (it.get("name") or it.get("songname") or "").strip(),
+                    "singer": singers,
+                    "album": album,
+                    "albummid": albummid,
+                    "seconds": int(it.get("interval") or 0),
+                    "vip": False,
+                })
+        return out
+
+    def liked_songs(self, limit=300) -> list:
+        """同步账号里的「我喜欢」歌单；找不到歌单返回空列表。"""
+        if not self.logged_in:
+            raise RuntimeError("还没登录 QQ 音乐")
+        dissid = ""
+        for d in self._user_diss():
+            name = str(d.get("diss_name") or d.get("dissname") or "").strip()
+            if name == "我喜欢" or "喜欢" in name:
+                dissid = str(d.get("tid") or d.get("dissid") or "")
+                break
+        if not dissid:
+            # 兜底：部分账号喜欢歌单固定 id 为 201
+            dissid = "201"
+        return self._diss_songs(dissid, limit)
+
+    def playlists(self) -> list:
+        """账号里能读的自建歌单（QZone 那个没有 tid，跳过）。"""
+        out = []
+        for d in self._user_diss():
+            name = str(d.get("diss_name") or "").strip()
+            tid = str(d.get("tid") or "")
+            if not name or not tid or tid == "0":
+                continue
+            try:
+                cnt = int(d.get("song_cnt") or 0)
+            except Exception:
+                cnt = 0
+            out.append({"id": tid, "name": name, "count": cnt})
+        return out
+
+    def playlist_songs(self, dissid, limit=300) -> list:
+        return self._diss_songs(str(dissid), limit)
+
     # ---------------- 歌词
     def lyric(self, songmid: str) -> str:
         """取 LRC 文本（免登录）。失败返回空串。"""

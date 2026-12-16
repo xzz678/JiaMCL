@@ -280,6 +280,32 @@ def like_songs(uid: int, limit: int = 200) -> list:
     return ((d2.get("playlist") or {}).get("tracks")) or []
 
 
+def playlists(uid: int) -> list:
+    """账号歌单列表：我喜欢的音乐排最前，其余是自建/收藏。"""
+    if not uid:
+        return []
+    d = _request("user/playlist?uid=%s&limit=100" % uid)
+    out = []
+    for p in d.get("playlist") or []:
+        try:
+            special = int(p.get("specialType") or 0)
+        except Exception:
+            special = 0
+        out.append({
+            "id": p.get("id"),
+            "name": p.get("name") or "-",
+            "count": p.get("trackCount") or 0,
+            "special": special,
+        })
+    out.sort(key=lambda x: 0 if x["special"] == 5 else 1)
+    return out
+
+
+def playlist_songs(pid, limit: int = 500) -> list:
+    d = _request("v6/playlist/detail?id=%s&n=%d&s=8" % (pid, int(limit)))
+    return ((d.get("playlist") or {}).get("tracks")) or []
+
+
 def lyric(song_id) -> str:
     """歌词（LRC 文本）。"""
     d = _request("song/lyric?id=%s&lv=1&kv=1&tv=-1" % song_id)

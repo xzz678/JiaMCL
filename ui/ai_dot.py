@@ -2,7 +2,7 @@
 import os
 
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QColor, QCursor, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QWidget
 
 
@@ -65,7 +65,7 @@ class AIDot(QWidget):
 
     def mouseReleaseEvent(self, event):  # noqa: N802
         if event.button() == Qt.LeftButton:
-            self._press = None
+            press, self._press = self._press, None
             if not self._moved:
                 self.win.open_ai()
             event.accept()
@@ -85,5 +85,6 @@ class AIDot(QWidget):
         if parent is None:
             return
         m = 18
+        # 右下角，底部给音乐浮标留出位置，避免压到内容卡片
         self.move(self._clamp(QPoint(parent.width() - self.width() - m,
-                                     parent.height() - self.height() - 190)))
+                                     parent.height() - self.height() - m - 64)))

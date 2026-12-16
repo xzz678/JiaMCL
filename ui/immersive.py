@@ -2,17 +2,272 @@
 
 左边歌名 + 封面 + 进度，右边滚动歌词（当前句高亮并自动居中）。
 """
-from PySide6.QtCore import (QEasingCurve, QEvent, QPropertyAnimation, QRectF,
-                            Qt, QTimer)
-from PySide6.QtGui import QPainter, QPainterPath, QPixmap
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QScrollArea,
+from PySide6.QtCore import QEvent, QRectF, Qt, QTimer
+import math
+import time
+from PySide6.QtGui import (QColor, QFont, QFontMetrics, QImage, QPainter,
+                           QPainterPath, QPixmap, QStaticText)
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QSizePolicy,
                                QSlider, QVBoxLayout, QWidget)
+
+# 歌词舞台：只显示当前句上下各 2 句，当前句逐字填充，字号比原来大一档
+LINE_H = 84
+ACTIVE_SIZE = 34
+IDLE_SIZE = 24
+
+
+def _blur(pm: QPixmap, radius: int = 44) -> QPixmap:
+    """把封面糊成背景：用离屏场景渲染一次，之后每帧直接贴图，不重复模糊。"""
+    if pm.isNull():
+        return pm
+    from PySide6.QtWidgets import (QGraphicsBlurEffect, QGraphicsPixmapItem,
+                                   QGraphicsScene)
+    scene = QGraphicsScene()
+    item = QGraphicsPixmapItem(pm)
+    eff = QGraphicsBlurEffect()
+    eff.setBlurRadius(radius)
+    item.setGraphicsEffect(eff)
+    scene.addItem(item)
+    out = QImage(pm.size(), QImage.Format_ARGB32)
+    out.fill(Qt.transparent)
+    p = QPainter(out)
+    scene.render(p, QRectF(out.rect()), QRectF(pm.rect()))
+    p.end()
+    return QPixmap.fromImage(out)
+
+
+class LyricStage(QWidget):
+    """歌词区：居中显示 5 行，当前句按播放进度逐字点亮。
+
+    性能要点：文字排版（折行 / 字宽 / QStaticText）按「行号 + 宽度」缓存，
+    每帧只做贴图 + drawStaticText；背景直接盖一张预先合成好的糊图，
+    避免每次刷新都让父窗口重绘 + 重新缩放背景。
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.lines = []
+        self.cur = -1
+        self.progress = 0.0
+        self._backdrop = None
+        self._cache = {}
+        self._cache_w = -1
+        self._span = 4000
+        # 向上滚动动画：显示位置 _disp 以行号为单位，在 cur 变化时缓动过去
+        self._disp = 0.0
+        self._anim_from = 0.0
+        self._anim_t0 = 0.0
+        self._anim_timer = QTimer(self)
+        self._anim_timer.setInterval(16)
+        self._anim_timer.timeout.connect(self._anim_step)
+        self.setAttribute(Qt.WA_OpaquePaintEvent, True)
+        self.setMinimumHeight(360)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_backdrop(self, pm):
+        self._backdrop = pm
+        self.update()
+
+    def set_lines(self, lines):
+        self.lines = list(lines or [])
+        self.cur = -1
+        self.progress = 0.0
+        self._disp = 0.0
+        self._anim_timer.stop()
+        self._cache.clear()
+        self.update()
+
+    def set_pos(self, pos):
+        if not self.lines:
+            return
+        idx = -1
+        for i, (ms, _t) in enumerate(self.lines):
+            if ms <= pos:
+                idx = i
+            else:
+                break
+        if idx < 0:
+            idx = 0
+        start = self.lines[idx][0]
+        end = self.lines[idx + 1][0] if idx + 1 < len(self.lines) else start + 4000
+        span = max(1, end - start)
+        prog = max(0.0, min(1.0, (pos - start) / span))
+        changed = False
+        if idx != self.cur:
+            self._anim_from = self._disp
+            self._anim_t0 = time.monotonic()
+            self.cur = idx
+            changed = True
+            self._anim_timer.start()
+        if changed or abs(prog - self.progress) >= 0.02:
+            self.progress = prog
+            self._span = span
+            self.update()
+
+    def _anim_step(self):
+        d = self._display()
+        self.update()
+        if abs(d - self.cur) < 0.001:
+            self._disp = float(self.cur)
+            self._anim_timer.stop()
+
+    def _display(self):
+        if self.cur < 0:
+            return 0.0
+        t = (time.monotonic() - self._anim_t0) / 0.42
+        if self._anim_timer.isActive() and t < 1.0:
+            t = max(0.0, t)
+            e = 1.0 - (1.0 - t) ** 3
+            self._disp = self._anim_from + (self.cur - self._anim_from) * e
+        else:
+            self._disp = float(self.cur)
+        return self._disp
+
+    # ---------------------------------------------------------- 排版缓存
+    def _entry(self, i, bucket):
+        w = self.width()
+        if w != self._cache_w:
+            self._cache.clear()
+            self._cache_w = w
+        key = (i, bucket)
+        hit = self._cache.get(key)
+        if hit is not None:
+            return hit
+        f = QFont(self.font())
+        if bucket == 0:
+            f.setPixelSize(ACTIVE_SIZE)
+            f.setBold(True)
+        else:
+            f.setPixelSize(IDLE_SIZE if bucket == 1 else IDLE_SIZE - 2)
+        fm = QFontMetrics(f)
+        text = self.lines[i][1]
+        parts = self._wrap(fm, text, w - 24)
+        rows = len(parts)
+        step = fm.height() + 6
+        top = -step * rows // 2
+        items = []
+        total = sum(len(p) for p in parts)
+        flat = []
+        gi = 0
+        for k, part in enumerate(parts):
+            cum = [0]
+            for ch in part:
+                cum.append(cum[-1] + fm.horizontalAdvance(ch))
+            y = top + k * step + fm.ascent()
+            x0 = (w - cum[-1]) / 2
+            items.append((QStaticText(part), cum, y))
+            for ci, ch in enumerate(part):
+                flat.append((QStaticText(ch), x0 + cum[ci], y,
+                             gi / max(1, total)))
+                gi += 1
+        entry = (f, fm, items, rows, flat)
+        self._cache[key] = entry
+        # 缓存别无限长：一次最多 12 个键（5 行 × 新旧相邻）
+        if len(self._cache) > 24:
+            self._cache.clear()
+            self._cache[key] = entry
+        return entry
+
+    @staticmethod
+    def _lift(elapsed):
+        """阻尼弹簧冲量：字被唱到时上弹 2px 再落回（参数取自 MuoniumPlayer）。"""
+        if elapsed <= 0:
+            return 0.0
+        wd = 3.5
+        w = 1.3233
+        e = math.exp(-wd * elapsed)
+        v = 1.0 - e * (math.cos(w * elapsed) + (wd / w) * math.sin(w * elapsed))
+        return 2.0 * max(0.0, v)
+
+    def paintEvent(self, event):  # noqa: N802
+        painter = QPainter(self)
+        # 背景：直接 blit 预先合成好的窗口糊图，几乎不耗时间
+        if self._backdrop is not None and not self._backdrop.isNull():
+            origin = self.mapTo(self.parentWidget(), self.rect().topLeft())
+            painter.drawPixmap(0, 0, self._backdrop,
+                               origin.x(), origin.y(),
+                               self.width(), self.height())
+        else:
+            painter.fillRect(self.rect(), QColor(10, 14, 22))
+        if not self.lines or self.cur < 0:
+            painter.end()
+            return
+        painter.setRenderHint(QPainter.TextAntialiasing)
+        cy = self.height() // 2
+        d = self._display()
+        lo = int(math.floor(d)) - 2
+        hi = int(math.floor(d)) + 3
+        for i in range(lo, hi + 1):
+            if i < 0 or i >= len(self.lines):
+                continue
+            if not self.lines[i][1]:
+                continue
+            dy = i - d
+            if abs(dy) > 2.7:
+                continue
+            bucket = 0 if i == self.cur else (1 if abs(dy) <= 1.35 else 2)
+            f, fm, items, rows, flat = self._entry(i, bucket)
+            painter.setFont(f)
+            cy_i = cy + dy * LINE_H
+            y0 = cy_i - fm.ascent()
+            if bucket != 0:
+                near = bucket == 1
+                base_a = 120 if near else 58
+                a = int(base_a * max(0.0, 1.0 - abs(dy) / 2.7))
+                painter.setPen(QColor(255, 255, 255, max(0, a)))
+                for st, cum, y in items:
+                    painter.drawStaticText(int((self.width() - cum[-1]) / 2),
+                                           int(y0 + y), st)
+                continue
+            # 当前句：逐字点亮（平顺过渡 + 逐字上弹）
+            total = len(flat)
+            p = self.progress * total
+            step_ms = self._span / max(1, total) / 1000.0
+            dim = QColor(255, 255, 255, 118)
+            for k, (st, x, y, frac) in enumerate(flat):
+                raw = p - k
+                if raw <= 0:
+                    painter.setPen(dim)
+                    painter.drawStaticText(int(x), int(y0 + y), st)
+                    continue
+                a = min(1.0, raw)
+                a = a * a * (3.0 - 2.0 * a)
+                lift = self._lift(raw * step_ms)
+                painter.setPen(dim)
+                painter.drawStaticText(int(x), int(y0 + y), st)
+                painter.setPen(QColor(255, 255, 255, int(255 * a)))
+                painter.drawStaticText(int(x), int(y0 + y - lift), st)
+        painter.end()
+
+    @staticmethod
+    def _wrap(fm, text, maxw):
+        if maxw <= 40 or not text:
+            return [text]
+        if fm.horizontalAdvance(text) <= maxw:
+            return [text]
+        cut = 0
+        cur = ""
+        for idx, ch in enumerate(text):
+            if fm.horizontalAdvance(cur + ch) <= maxw:
+                cur += ch
+                cut = idx
+            else:
+                break
+        first = text[:cut + 1]
+        rest = text[cut + 1:]
+        if not rest:
+            return [first]
+        if fm.horizontalAdvance(rest) > maxw:
+            rest = fm.elidedText(rest, Qt.ElideRight, maxw)
+        return [first, rest]
+
 
 try:
     from PySide6.QtMultimedia import QMediaPlayer
 except Exception:
     QMediaPlayer = None
 
+from . import theme as _theme
 from .theme import PRIMARY, icon_button, make_icon
 
 
@@ -41,7 +296,9 @@ def _fmt(ms) -> str:
 
 class ImmersivePlayer(QWidget):
     def __init__(self, win, page):
-        super().__init__(win)
+        # 用独立顶层窗口：避免被无边框 + 透明背景的主窗口裁剪 / 叠层压住，
+        # 全屏（showFullScreen）在顶层窗上也更稳。
+        super().__init__(win, Qt.Window)
         self.win = win
         self.page = page
         self.lyrics = []
@@ -52,10 +309,12 @@ class ImmersivePlayer(QWidget):
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setStyleSheet(
-            "#Immersive{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,"
-            "stop:0 #101725, stop:0.55 #172033, stop:1 #0E1520);"
-            "border-radius:0px;}"
+            "#Immersive{background:transparent;}"
             "QLabel{color:#E9EEF6;}")
+        self._bg_pm = None
+        self._backdrop = None
+        self._playing = None
+        self._full = False
 
         root = QHBoxLayout(self)
         root.setContentsMargins(52, 36, 40, 32)
@@ -131,36 +390,29 @@ class ImmersivePlayer(QWidget):
         tip.setStyleSheet("font-size:12px; color:#7F8CA0; letter-spacing:2px;")
         head.addWidget(tip)
         head.addStretch(1)
+        self.full_btn = icon_button("fullscreen", "#FFFFFF", 16, "", "Soft")
+        self.full_btn.setFixedSize(32, 32)
+        self.full_btn.setCursor(Qt.PointingHandCursor)
+        self.full_btn.setToolTip("全屏显示歌词和封面")
         self.close_btn = QPushButton("×")
         self.close_btn.setCursor(Qt.PointingHandCursor)
         self.close_btn.setFixedSize(32, 32)
         self.close_btn.setStyleSheet(
             "QPushButton{color:#C6D0E0; background:rgba(255,255,255,14);"
             "border:none; border-radius:8px; font-size:18px;}")
+        head.addWidget(self.full_btn)
         head.addWidget(self.close_btn)
         right.addLayout(head)
 
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QScrollArea.NoFrame)
-        self.scroll.setStyleSheet("QScrollArea{background:transparent;}"
-                                  "QScrollBar:vertical{width:0px;}")
-        self.ly_box = QWidget()
-        self.ly_box.setStyleSheet("background:transparent;")
-        lay = QVBoxLayout(self.ly_box)
-        lay.setContentsMargins(6, 120, 18, 140)
-        lay.setSpacing(10)
-        self.ly_labels = []
-        self.ly_stretch = None
-        self.scroll.setWidget(self.ly_box)
-        right.addWidget(self.scroll, 1)
+        self.stage = LyricStage()
+        right.addWidget(self.stage, 1)
         root.addLayout(right, 1)
-
         self.timer = QTimer(self)
-        self.timer.setInterval(120)
+        self.timer.setInterval(60)
         self.timer.timeout.connect(self._tick)
 
         self.close_btn.clicked.connect(self.hide_me)
+        self.full_btn.clicked.connect(self._toggle_fullscreen)
         self.play_btn.clicked.connect(self._toggle)
         self.prev_btn.clicked.connect(self._prev)
         self.next_btn.clicked.connect(self._next)
@@ -172,15 +424,38 @@ class ImmersivePlayer(QWidget):
 
     # ------------------------------------------------------------ 对外
     def open(self):
+        try:
+            self.setGeometry(self.win.rect())
+            self._rebuild_backdrop()
+            self.show()
+            self.raise_()
+            self.activateWindow()
+            self.setFocus()
+            self.refresh_song()
+            self.timer.start()
+        except Exception as e:
+            try:
+                self.win.show_toast("沉浸式打开失败", str(e)[:80], seconds=4)
+            except Exception:
+                pass
+
+    def _toggle_fullscreen(self):
+        if not self._full:
+            self._full = True
+            self.showFullScreen()
+            self.setFocus()
+        else:
+            self._exit_fullscreen()
+
+    def _exit_fullscreen(self):
+        self._full = False
+        self.showNormal()
         self.setGeometry(self.win.rect())
-        self.show()
-        self.raise_()
-        self.setFocus()
-        self.refresh_song()
-        self.timer.start()
 
     def hide_me(self):
         self.timer.stop()
+        if self._full:
+            self._exit_fullscreen()
         self.hide()
 
     def refresh_song(self):
@@ -193,6 +468,7 @@ class ImmersivePlayer(QWidget):
             self.title.setText(song.get("name") or "-")
             self.meta.setText(f"{song.get('singer') or '未知'} · {song.get('album') or '-'}")
             page.load_cover(song.get("albummid", ""), 300, self._set_cover)
+            page.load_cover(song.get("albummid", ""), 800, self._set_bg)
         else:
             self.title.setText("未在播放")
             self.meta.setText("")
@@ -202,6 +478,16 @@ class ImmersivePlayer(QWidget):
         if pl is not None:
             self.t_dur.setText(_fmt(pl.duration()))
 
+    def _set_bg(self, pm):
+        """背景单独用大图：拿不到就保留上一张，别把背景刷黑。"""
+        if pm is None or pm.isNull():
+            return
+        try:
+            self._bg_pm = _blur(pm, 46)
+        except Exception:
+            self._bg_pm = pm
+        self._rebuild_backdrop()
+
     def _set_cover(self, pm):
         if pm is None or pm.isNull():
             self.cover.setText("无封面")
@@ -210,16 +496,50 @@ class ImmersivePlayer(QWidget):
         self.cover.setPixmap(_rounded(pm.scaled(300, 300, Qt.KeepAspectRatio,
                                                Qt.SmoothTransformation), 16))
 
+    def _rebuild_backdrop(self):
+        """一次性把「放大 + 压暗」合成到窗口尺寸，之后每帧只贴图。"""
+        if self.width() <= 0 or self.height() <= 0:
+            return
+        from PySide6.QtGui import QLinearGradient
+        pm = QPixmap(self.size())
+        pm.fill(QColor(14, 20, 32))
+        if self._bg_pm is not None and not self._bg_pm.isNull():
+            p = QPainter(pm)
+            scaled = self._bg_pm.scaled(self.size(), Qt.KeepAspectRatioByExpanding,
+                                        Qt.SmoothTransformation)
+            x = (self.width() - scaled.width()) // 2
+            y = (self.height() - scaled.height()) // 2
+            p.drawPixmap(x, y, scaled)
+            # 压暗但要留住封面的颜色：上轻下重，保证歌词看得清
+            g = QLinearGradient(0, 0, 0, self.height())
+            g.setColorAt(0.0, QColor(8, 12, 20, 105))
+            g.setColorAt(0.45, QColor(8, 12, 20, 140))
+            g.setColorAt(1.0, QColor(8, 12, 20, 190))
+            p.fillRect(pm.rect(), g)
+            p.fillRect(pm.rect(), QColor(8, 12, 20, 25))
+            p.end()
+        self._backdrop = pm
+        self.stage.set_backdrop(pm)
+        self.update()
+
+    def resizeEvent(self, event):  # noqa: N802
+        super().resizeEvent(event)
+        self._rebuild_backdrop()
+
+    # ------------------------------------------------------------ 背景
+    def paintEvent(self, event):  # noqa: N802
+        painter = QPainter(self)
+        if self._backdrop is not None and not self._backdrop.isNull():
+            painter.drawPixmap(0, 0, self._backdrop)
+        else:
+            painter.fillRect(self.rect(), QColor(14, 20, 32))
+        painter.end()
+
     # ------------------------------------------------------------ 歌词
     def _load_lyric(self, song):
-        for lb in self.ly_labels:
-            lb.setParent(None)
-            lb.deleteLater()
-        self.ly_labels = []
         self.lyrics = []
-        self._cur_line = -1
+        self.stage.set_lines([])
         if not song:
-            self._put_text("暂无歌词")
             return
         mid = song.get("mid") or ""
         qq = self.page.qq
@@ -227,33 +547,13 @@ class ImmersivePlayer(QWidget):
 
         job = run_job(lambda sig: qq.lyric(mid))
         job.signals.done.connect(self._on_lyric)
-        job.signals.error.connect(lambda _e: self._put_text("歌词加载失败"))
+        job.signals.error.connect(lambda _e: None)
 
     def _on_lyric(self, text):
         if not text or not text.strip():
-            self._put_text("这首歌没有歌词")
             return
         self.lyrics = parse_lrc(text)
-        if not self.lyrics:
-            self._put_text(text.strip()[:400])
-            return
-        box = self.ly_box.layout()
-        for ms, line in self.lyrics:
-            lb = QLabel(line or " ")
-            lb.setWordWrap(True)
-            lb.setStyleSheet("font-size:16px; color:#7C8AA0;")
-            box.addWidget(lb)
-            self.ly_labels.append(lb)
-        box.addStretch(1)
-
-    def _put_text(self, text):
-        box = self.ly_box.layout()
-        lb = QLabel(text)
-        lb.setWordWrap(True)
-        lb.setStyleSheet("font-size:14px; color:#7C8AA0;")
-        box.addWidget(lb)
-        self.ly_labels.append(lb)
-        box.addStretch(1)
+        self.stage.set_lines(self.lyrics)
 
     def _tick(self):
         pl = getattr(self.page, "player", None)
@@ -265,47 +565,14 @@ class ImmersivePlayer(QWidget):
         self.t_cur.setText(_fmt(pos))
         self.t_dur.setText(_fmt(dur))
         playing = QMediaPlayer is not None and pl.playbackState() == QMediaPlayer.PlayingState
-        self.play_btn.setIcon(make_icon("pause" if playing else "play",
-                                        "#FFFFFF", 22))
+        if playing != self._playing:
+            self._playing = playing
+            self.play_btn.setIcon(make_icon("pause" if playing else "play",
+                                            "#FFFFFF", 22))
         self._sync_lyric(pos)
 
     def _sync_lyric(self, pos):
-        if not self.lyrics:
-            return
-        idx = -1
-        for i, (ms, _t) in enumerate(self.lyrics):
-            if ms <= pos:
-                idx = i
-            else:
-                break
-        if idx == self._cur_line:
-            return
-        if 0 <= self._cur_line < len(self.ly_labels):
-            self.ly_labels[self._cur_line].setStyleSheet(
-                "font-size:16px; color:#7C8AA0;")
-        self._cur_line = idx
-        if 0 <= idx < len(self.ly_labels):
-            lb = self.ly_labels[idx]
-            lb.setStyleSheet(f"font-size:16px; font-weight:700; color:{PRIMARY};")
-            self._scroll_to(lb)
-
-    def _scroll_to(self, lb):
-        """把当前歌词缓动滚到中间，别一下跳过去。"""
-        bar = self.scroll.verticalScrollBar()
-        vp = self.scroll.viewport().height()
-        target = lb.y() + lb.height() // 2 - vp // 2
-        target = max(bar.minimum(), min(bar.maximum(), target))
-        if abs(target - bar.value()) <= 2:
-            return
-        if self._anim is not None:
-            self._anim.stop()
-        anim = QPropertyAnimation(bar, b"value", self)
-        anim.setDuration(420)
-        anim.setStartValue(bar.value())
-        anim.setEndValue(target)
-        anim.setEasingCurve(QEasingCurve.OutCubic)
-        anim.start()
-        self._anim = anim
+        self.stage.set_pos(pos)
 
     # ------------------------------------------------------------ 交互
     def _toggle(self):
@@ -342,7 +609,10 @@ class ImmersivePlayer(QWidget):
 
     def keyPressEvent(self, event):  # noqa: N802
         if event.key() == Qt.Key_Escape:
-            self.hide_me()
+            if self._full:
+                self._exit_fullscreen()
+            else:
+                self.hide_me()
             return
         if event.key() == Qt.Key_Space:
             self._toggle()
@@ -351,7 +621,7 @@ class ImmersivePlayer(QWidget):
 
     def eventFilter(self, obj, event):  # noqa: N802
         if obj is self.win and event.type() in (QEvent.Resize, QEvent.Move):
-            if self.isVisible():
+            if self.isVisible() and not self._full:
                 self.setGeometry(self.win.rect())
         return super().eventFilter(obj, event)
 
