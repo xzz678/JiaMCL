@@ -1,8 +1,10 @@
 # JiaMCL 更新日志
 
 当前版本：**1.17.1**（2026-12-25）  
-下载文件：`JiaMCL-1.17.1.exe`  
-SHA256：`95FF6C5A4F6EED0936710EF1E2B3E775B92CFF6F5C7E81E33DEDEF6A8A03303A`
+下载文件：`JiaMCL-1.17.1.exe`（GitHub Actions 云端构建，已用固定证书签名）  
+SHA256：`4247288F9087F404688768A4A510F161BDDCFA1F6A578C9EC71933857C382179`
+
+> 该哈希对应 Releases 页 `v1.17.1` 上的签名产物；本地自己打包的 exe 哈希不同，属正常现象。校验方法：`certutil -hashfile JiaMCL-1.17.1.exe SHA256`。
 
 ## 1.17.1 - 陶瓦联机公共节点修复
 
