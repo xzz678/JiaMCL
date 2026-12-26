@@ -1,6 +1,6 @@
 {
-  "version": "1.16.0",
-  "notes": "把 PCL 的 UI 动画与滚动体验搬过来：全局平滑滚动（120px / 300ms OutQuint，支持嵌套滚动区、触控板、Shift 横滚）、Card 悬停阴影动效（进 100ms / 出 220ms）、按钮按压变暗回弹、QDialog 150ms 淡入与启动 260ms 淡入。同时包含 1.15.0 的 PCL2 新闻主页、1.14.x 的壁纸居中裁切与 PCL 模组中文名、1.13.x 的沉浸式歌词与整屏全屏。",
-  "url": "http://m.jiamc.cc:35164/JiaMCL-1.16.0.exe",
+  "version": "1.17.1",
+  "notes": "主题：修复陶瓦联机创建后好友连不上（公共节点失效）。\n· 陶瓦 0.4.2 内置的 public.easytier.top:11010 与 public2.easytier.cn:54321 公共节点已停止服务，日志里持续 Timeout；etnode.zkitefly.eu.org/node2 重定向到无效地址，只有 node1 偶尔可用。只靠内置节点会导致房主 / 房客找不到彼此，反复「正在连接房主」。\n· 日志还显示实际房主房间码为 U/2EMC-...，而另一侧曾尝试加入 U/CSF8-...（旧房间码）；房间码在每次重新创建后都会变化，旧房间码必然找不到房主。\n· 新增 core.terracotta.public_nodes()：从 EasyTier 社区监测站（info.qtet.cn）读取实时在线节点列表，按心跳和延迟筛选可中转节点；作为 public_nodes 附加到 state/scanning 与 state/guesting 请求中（陶瓦 API 会与内置节点合并）。\n· 公共节点列表 10 分钟缓存；进入联机页时后台预热，不卡创建 / 加入按钮；监测站不可达时使用 2026-12-25 当时在线的可中转节点兜底，不会阻止创建房间。\n· 创建房间 / 加入房间页面提示双方需使用同一个最新版启动器；自动附加同一组公共节点，提高 P2P / NAT 打洞成功率。\n· 陶瓦状态卡片新增「复制联机日志」按钮：读取帮助进程的 application.log 到剪贴板，方便继续定位连接失败；TerracottaSession.read_log() 走 /log?fetch=true。\n· 保留原有内置节点尝试与 0.4.2/0.4.2 版本校验；未改动房间码格式与陶瓦协议。",
+  "url": "https://github.com/xzz678/JiaMCL/releases/download/v1.17.1/JiaMCL-1.17.1.exe",
   "force": false
 }
