@@ -26,6 +26,8 @@ if os.name == "nt":
                     ("Attributes", wintypes.DWORD)]
 
     class _SHELLEXECUTEINFO(ctypes.Structure):
+        # 官方 SHELLEXECUTEINFOW 布局。之前多写了一个 lpLinkPath，
+        # 导致 cbSize 比系统期望多 8 字节，ShellExecuteExW 直接返回 5（拒绝访问）。
         _fields_ = [("cbSize", wintypes.DWORD),
                     ("fMask", wintypes.ULONG),
                     ("hwnd", wintypes.HANDLE),
@@ -36,7 +38,6 @@ if os.name == "nt":
                     ("nShow", ctypes.c_int),
                     ("hInstApp", wintypes.HANDLE),
                     ("lpIDList", ctypes.c_void_p),
-                    ("lpLinkPath", wintypes.LPCWSTR),
                     ("lpClass", wintypes.LPCWSTR),
                     ("hkeyClass", wintypes.HANDLE),
                     ("dwHotKey", wintypes.DWORD),
@@ -61,6 +62,36 @@ if os.name == "nt":
     _CLASS_MEMORY_LIST = 80
     # 依次清：待机列表、修改页列表、整个待机列表（与 PCL2 2→4 一致）
     _ACTIONS = (2, 3, 4)
+
+    # 没有 argtypes/restype 时，ctypes 会把 GetCurrentProcess 返回的 HANDLE
+    # 当成 32 位 int，随后 OpenProcessToken 拿到无效句柄（错误 6）。
+    _kernel32.GetCurrentProcess.argtypes = []
+    _kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _kernel32.CloseHandle.restype = wintypes.BOOL
+    _kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    _kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    _kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    _kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+    _kernel32.GlobalMemoryStatusEx.argtypes = [ctypes.POINTER(_MEMORYSTATUSEX)]
+    _kernel32.GlobalMemoryStatusEx.restype = wintypes.BOOL
+    _advapi32.OpenProcessToken.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    _advapi32.OpenProcessToken.restype = wintypes.BOOL
+    _advapi32.LookupPrivilegeValueW.argtypes = [
+        wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.POINTER(_LUID)]
+    _advapi32.LookupPrivilegeValueW.restype = wintypes.BOOL
+    _advapi32.AdjustTokenPrivileges.argtypes = [
+        wintypes.HANDLE, wintypes.BOOL, ctypes.POINTER(_TOKEN_PRIVILEGES),
+        wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+    _advapi32.AdjustTokenPrivileges.restype = wintypes.BOOL
+    _shell32.IsUserAnAdmin.argtypes = []
+    _shell32.IsUserAnAdmin.restype = wintypes.BOOL
+    _shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(_SHELLEXECUTEINFO)]
+    _shell32.ShellExecuteExW.restype = wintypes.BOOL
+    _ntdll.NtSetSystemInformation.argtypes = [
+        wintypes.ULONG, ctypes.c_void_p, wintypes.ULONG]
+    _ntdll.NtSetSystemInformation.restype = ctypes.c_int32
 
 
 def is_admin() -> bool:
@@ -96,18 +127,23 @@ def _enable_privilege() -> None:
             TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
             ctypes.byref(token)):
         raise OSError(ctypes.get_last_error(), "打开进程令牌失败")
+    try:
+        luid = _LUID()
+        if not _advapi32.LookupPrivilegeValueW(
+                None, "SeProfileSingleProcessPrivilege", ctypes.byref(luid)):
+            raise OSError(ctypes.get_last_error(), "查询特权失败")
 
-    luid = _LUID()
-    if not _advapi32.LookupPrivilegeValueA(
-            None, b"SeProfileSingleProcessPrivilege", ctypes.byref(luid)):
-        raise OSError(ctypes.get_last_error(), "查询特权失败")
-
-    tp = _TOKEN_PRIVILEGES(1, luid, SE_PRIVILEGE_ENABLED)
-    if not _advapi32.AdjustTokenPrivileges(
-            token, False, ctypes.byref(tp), 0, None, None):
-        raise OSError(ctypes.get_last_error(), "启用特权失败")
-    if ctypes.get_last_error() != 0:
-        raise OSError(ctypes.get_last_error(), "启用特权失败")
+        tp = _TOKEN_PRIVILEGES(1, luid, SE_PRIVILEGE_ENABLED)
+        # AdjustTokenPrivileges 成功时也可能保留旧 GetLastError，
+        # 所以先清零，再区分“调用失败”和“部分特权未分配(1300)”。
+        ctypes.set_last_error(0)
+        if not _advapi32.AdjustTokenPrivileges(
+                token, False, ctypes.byref(tp), 0, None, None):
+            raise OSError(ctypes.get_last_error(), "启用特权失败")
+        if ctypes.get_last_error() != 0:
+            raise OSError(ctypes.get_last_error(), "启用特权失败")
+    finally:
+        _kernel32.CloseHandle(token)
 
 
 def _purge_system_caches() -> None:
@@ -150,17 +186,26 @@ def _elevate_and_wait(args: list) -> int:
     info.lpFile = args[0]
     info.lpParameters = " ".join(
         f'"{a}"' if " " in a else a for a in args[1:])
+    # 子进程工作目录设为启动器所在目录，避免打包后相对路径/临时目录找不到资源
+    info.lpDirectory = os.path.dirname(os.path.abspath(args[0])) or None
     info.nShow = 1  # SW_SHOWNORMAL
     if not _shell32.ShellExecuteExW(ctypes.byref(info)):
         err = ctypes.get_last_error()
-        raise PermissionError("提权被拒绝或失败（错误码 %d）" % err)
+        # 1223 = 用户在 UAC 弹窗点了“否”；其余给出系统错误码
+        raise PermissionError(
+            "提权被%s（系统错误码 %d）" % ("取消" if err == 1223 else "拒绝或失败", err))
     if not info.hProcess:
         return 0
     try:
         _kernel32.WaitForSingleObject(info.hProcess, 60000)
         code = wintypes.DWORD()
         _kernel32.GetExitCodeProcess(info.hProcess, ctypes.byref(code))
-        return int(code.value)
+        value = int(code.value)
+        # GetExitCodeProcess 给出的是 DWORD；失败时辅助进程会 exit(-1)，
+        # 这里还原成有符号数，避免把失败当成 4TB 释放量。
+        if value >= 0x80000000:
+            value -= 0x100000000
+        return value
     finally:
         _kernel32.CloseHandle(info.hProcess)
 
@@ -182,7 +227,9 @@ def optimize_memory(relaunch: bool = False) -> int:
 
     # ShellExecute runas 触发 UAC 提权，子进程跑完 --memory，退出码 = 释放的 KB
     cmd = _self_command() + ["--memory"]
-    freed_kb = max(0, _elevate_and_wait(cmd))
+    freed_kb = _elevate_and_wait(cmd)
+    if freed_kb < 0:
+        raise RuntimeError("内存优化辅助进程执行失败（退出代码：%d）" % freed_kb)
     return int(freed_kb / 1024)
 
 
@@ -195,7 +242,7 @@ def handle_memory_arg() -> bool:
         return False
     try:
         freed_mb = optimize_internal()
-        freed_kb = int(freed_mb * 1024)
-    except OSError:
-        freed_kb = 0
+        freed_kb = min(0x7FFFFFFF, max(0, int(freed_mb * 1024)))
+    except Exception:
+        freed_kb = -1
     sys.exit(freed_kb)

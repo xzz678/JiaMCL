@@ -7,7 +7,7 @@ import zipfile
 from pathlib import Path
 
 from . import java as java_mod
-from . import meta, net
+from . import loaders, meta, net
 from .config import cfg
 
 VERSION_MANIFEST_ASSET = "https://resources.download.minecraft.net/{h2}/{h}"
@@ -132,7 +132,7 @@ def _install_assets(vj, gd: Path, stage, on_log=None, use_mirror=True):
         on_log(f"需要下载 {len(tasks)} 个资源文件")
     if tasks:
         net.download_many(tasks, on_progress=stage, on_log=on_log,
-                          use_mirror=use_mirror, workers=10)
+                          use_mirror=use_mirror)
 
     if index.get("virtual"):
         virtual = gd / "assets" / "virtual" / idx_id
@@ -178,8 +178,9 @@ def install_version(version_id: str, on_progress=None, on_log=None,
         stage(0, "下载客户端")
         if not client.get("url"):
             raise RuntimeError("该版本缺少客户端下载信息")
-        net.download_file(client["url"], jar_path, client.get("size"),
-                          use_mirror=use_mirror, sha1=client.get("sha1"))
+        net.download_file_progress(client["url"], jar_path, client.get("size"),
+                                   use_mirror=use_mirror, sha1=client.get("sha1"),
+                                   on_progress=stage, label="下载客户端")
     log("客户端核心已就绪")
 
     # libraries
@@ -203,7 +204,7 @@ def install_version(version_id: str, on_progress=None, on_log=None,
     log(f"依赖库：{len(tasks)} 个待下载 / 共 {len(artifacts) + len(natives)} 个")
     if tasks:
         net.download_many(tasks, on_progress=stage, on_log=log,
-                          use_mirror=use_mirror, workers=8)
+                          use_mirror=use_mirror)
     else:
         stage(1.0, "依赖库完整")
 
@@ -253,14 +254,14 @@ def install_version(version_id: str, on_progress=None, on_log=None,
 
 
 def repair_version(version_id: str, on_log=None, on_progress=None,
-                   use_mirror: bool = True) -> None:
+                   use_mirror: bool = True, game_dir=None) -> None:
     """启动前校验并补缺：已存在的文件跳过，只补缺失/损坏的库、原生库、资源文件。
 
     已安装版本在日常使用中可能被清理 / 下载中断导致个别资源对象缺失，
     直接启动会在资源重载阶段崩溃（NoSuchFileException）。这里复用安装流水线
     的补缺逻辑，不重新下载已完整的文件。
     """
-    gd = Path(cfg.game_dir)
+    gd = Path(game_dir or cfg.game_dir)
     jf = version_dir(version_id, gd) / f"{version_id}.json"
     if not jf.exists():
         raise RuntimeError(f"未安装版本 {version_id}")
@@ -357,6 +358,18 @@ def install_loader(mc_version: str, loader: str, target_dir, on_progress=None,
         log(f"Fabric：{fid}")
         return install_version(fid, on_progress=on_progress, on_log=on_log,
                                use_mirror=use_mirror, vj=profile, game_dir=gd)
+
+    if loader == "quilt":
+        prog(0.05, "获取 Quilt 版本")
+        vid = loaders.install_quilt(mc_version, on_progress=prog, on_log=log,
+                                    game_dir=str(gd))
+        return {"id": vid, "dir": str(gd / "versions" / vid), "java": ""}
+
+    if loader == "optifine":
+        prog(0.05, "获取 OptiFine 版本")
+        vid = loaders.install_optifine(mc_version, on_progress=prog, on_log=log,
+                                       game_dir=str(gd))
+        return {"id": vid, "dir": str(gd / "versions" / vid), "java": ""}
 
     major = _java_major_for(mc_version)
     java_exe = java_mod.find_java(major, cfg.get("java_path", ""))

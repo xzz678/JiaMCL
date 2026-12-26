@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QLabel,
 from core import gamedir
 from core.config import cfg
 
-from .theme import Badge, Card, HLine, icon_button, label, make_icon
+from .theme import CARD, Badge, Card, HLine, icon_button, label, make_icon
 
 
 class GameDirDialog(QDialog):
@@ -16,7 +16,10 @@ class GameDirDialog(QDialog):
         self.chosen = ""
         self.setWindowTitle("添加已有文件夹")
         self.setFixedWidth(560)
-        self.setStyleSheet(win.styleSheet())
+        # 显式浅色底：避免跟随 Windows 深色模式，深色文字压暗底看不清
+        self.setObjectName("GameDirDlg")
+        self.setStyleSheet(win.styleSheet()
+                            + f" QDialog#GameDirDlg{{background:{CARD};}}")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(22, 20, 22, 18)
         lay.setSpacing(12)

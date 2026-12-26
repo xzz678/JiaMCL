@@ -10,10 +10,10 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
 from core import mods as mods_api
 from .theme import (BORDER, CARD, INK, MUTED, PRIMARY, PRIMARY_DARK,
                     PRIMARY_SOFT, Badge, HLine, icon_button, label)
-from .workers import run_job
+from .workers import ICON_POOL, log_to, progress_to, run_job
 
-TYPE_LABEL = {"mod": "模组", "resourcepack": "资源包",
-              "shader": "光影", "datapack": "数据包"}
+TYPE_LABEL = {"mod": "模组", "resourcepack": "资源包", "shader": "光影",
+              "datapack": "数据包", "modpack": "整合包"}
 
 
 def _plain(md: str) -> str:
@@ -37,7 +37,7 @@ def _plain(md: str) -> str:
 
 class ProjectDetailDialog(QDialog):
     def __init__(self, win, hit, project_type="mod", mc_version="", loader="",
-                 on_installed=None):
+                 on_installed=None, embedded=False):
         super().__init__(win)
         self.win = win
         self.hit = dict(hit)
@@ -46,11 +46,17 @@ class ProjectDetailDialog(QDialog):
         self.mc_version = mc_version or ""
         self.loader = loader or ""
         self.on_installed = on_installed
+        self.embedded = bool(embedded)
         self.versions = []
         self.detail = {}
 
         self.setWindowTitle(f"详情 · {hit.get('title') or ''}")
-        self.resize(760, 640)
+        if self.embedded:
+            # 作为启动器内的页面嵌进资源页，不再创建独立窗口
+            self.setWindowFlags(Qt.Widget)
+            self.setModal(False)
+        else:
+            self.resize(760, 640)
         self.setStyleSheet(f"QDialog{{background:{CARD};}}")
 
         root = QVBoxLayout(self)
@@ -70,7 +76,7 @@ class ProjectDetailDialog(QDialog):
 
         info = QVBoxLayout()
         info.setSpacing(3)
-        self.title_lb = QLabel(hit.get("title") or "")
+        self.title_lb = QLabel(hit.get("display_title") or hit.get("title") or "")
         self.title_lb.setStyleSheet("font-size:17px; font-weight:700;")
         info.addWidget(self.title_lb)
         meta = QHBoxLayout()
@@ -103,6 +109,9 @@ class ProjectDetailDialog(QDialog):
         close = icon_button("close", "#8B95A3", 14, "", "Ghost", "关闭")
         close.clicked.connect(self.accept)
         right.addWidget(close, 0, Qt.AlignRight)
+        self.close_btn = close
+        if self.embedded:
+            self.close_btn.hide()
         head.addLayout(right, 0)
         root.addLayout(head)
 
@@ -115,7 +124,7 @@ class ProjectDetailDialog(QDialog):
         self.desc.setFrameShape(QFrame.NoFrame)
         self.desc.setStyleSheet(
             f"QTextBrowser{{background:{CARD}; border:none; color:{INK};"
-            "font-size:12.5px;}}")
+            "font-size:12.5px;}")
         self.desc.setPlainText("正在加载简介…")
         body_row.addWidget(self.desc, 1)
 
@@ -166,6 +175,13 @@ class ProjectDetailDialog(QDialog):
 
         self._load()
 
+    def keyPressEvent(self, event):  # noqa: N802
+        # 内嵌页面里 Esc 不应该把详情页自己藏掉；返回由外层返回按钮负责。
+        if self.embedded and event.key() == Qt.Key_Escape:
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
     # ---------------------------------------------------------------- 数据
     def _fmt(self, n):
         try:
@@ -197,7 +213,7 @@ class ProjectDetailDialog(QDialog):
         self.versions = data.get("versions") or []
         d = self.detail
         if d.get("title"):
-            self.title_lb.setText(d["title"])
+            self.title_lb.setText(d.get("display_title") or d["title"])
         self.dl_lb.setText(self._fmt(d.get("downloads", 0)))
         self.desc.setPlainText(_plain(d.get("body"))[:6000] or (d.get("description") or ""))
 
@@ -283,29 +299,48 @@ class ProjectDetailDialog(QDialog):
         self.status.setText(f"共 {len(items)} 个版本")
 
     # ---------------------------------------------------------------- 安装
+    def _on_install_progress(self, pct, text):
+        text = (text or "").strip()
+        self.status.setText((f"安装中 {pct}%  {text[:60]}" if text else f"安装中 {pct}%"))
+
     def install_selected(self):
         it = self.vlist.currentItem()
         if not it or not it.data(Qt.UserRole):
             return
         ver = it.data(Qt.UserRole)
         ptype = self.project_type
+        pack_mc = self.filter_mc.currentData() or self.mc_version
+        pack_name = self.hit.get("title") or "整合包"
         self.inst_btn.setEnabled(False)
         self.inst_btn.setText("安装中…")
         self.status.setText(f"正在下载 {ver.get('filename') or ver.get('name')}…")
 
         def work(sig):
+            prog = progress_to(sig)
+            log = log_to(sig)
+            if ptype == "modpack":
+                from core import modpacks
+                return modpacks.install_version_obj(
+                    ver, pack_mc, on_progress=prog, on_log=log,
+                    name_hint=pack_name)
             return mods_api.install_version_obj(ver, ptype, mods_dir=None,
-                                                on_log=lambda s: None)
+                                                on_log=log, on_progress=prog)
 
-        job = run_job(work)
-
-        def done(path):
+        def done(result):
             self.inst_btn.setEnabled(True)
-            self.inst_btn.setText("再装一次")
-            self.status.setText(f"已保存到 {path}")
+            self.inst_btn.setText("再装一次" if ptype != "modpack" else "再次安装")
+            if isinstance(result, dict):
+                name = result.get("name") or result.get("id") or pack_name
+                self.status.setText(f"已创建实例：{name}")
+                toast_title = "整合包已就绪"
+                toast_text = str(name)[:60]
+            else:
+                self.status.setText(f"已保存到 {result}")
+                toast_title = "下载完成"
+                toast_text = f"{ver.get('filename') or ver.get('name')}"[:60]
             try:
                 if self.win is not None:
-                    self.win.show_toast("下载完成", f"{ver.get('filename') or ver.get('name')}"[:60])
+                    self.win.show_toast(toast_title, toast_text)
             except Exception:
                 pass
             if self.on_installed:
@@ -319,14 +354,28 @@ class ProjectDetailDialog(QDialog):
             self.inst_btn.setText("安装所选版本")
             self.status.setText("安装失败：" + str(msg).splitlines()[0][:90])
 
-        job.signals.done.connect(done)
-        job.signals.error.connect(failed)
+        version_name = (ver.get("name") or ver.get("version_number")
+                        or ver.get("filename") or "")
+        win = self.win
+        try:
+            win.downloads.start(
+                f"安装 {self.hit.get('title') or pack_name}",
+                work, kind=ptype,
+                subtitle=f"{version_name} · {pack_mc}".strip(" ·"),
+                on_done=done, on_error=failed)
+        except Exception as exc:  # noqa: BLE001
+            failed(str(exc))
+            return
+        # 独立弹窗模式也关闭选择窗，让主窗口的下载进度页显示出来；内嵌详情
+        # 保留在资源页里，返回后仍能看到原来的版本选择。
+        if not getattr(self, "embedded", False):
+            self.accept()
 
     def _load_icon(self, url):
         def work(sig):
             return mods_api.fetch_icon(url)
 
-        job = run_job(work)
+        job = run_job(work, ICON_POOL)
 
         def apply(data):
             if not data:

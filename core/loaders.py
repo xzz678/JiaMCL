@@ -347,16 +347,45 @@ def _download_installer(urls, dest: Path, on_progress=None, on_log=None):
     raise RuntimeError(f"下载安装器失败：{last}")
 
 
-def install_optifine(jar_path: str, mc_version: str, on_log=None):
+def optifine_versions(mc_version: str) -> list:
+    """BMCLAPI 上该 MC 版本可用的 OptiFine 列表。"""
+    try:
+        data = get_json(f"{BMCL}/optifine/{mc_version}")
+    except Exception:
+        return []
+    out = []
+    for it in data or []:
+        t = it.get("type") or ""
+        p = it.get("patch") or ""
+        fn = it.get("filename") or ""
+        if p:
+            out.append({"type": t, "version": p, "filename": fn,
+                        "label": f"{t} {p}"})
+    return out
+
+
+def install_optifine(mc_version: str, version: str = "", on_progress=None,
+                     on_log=None, game_dir: str = "") -> str:
     log = on_log or (lambda *_: None)
-    jar = Path(jar_path)
-    if not jar.exists():
-        raise RuntimeError("找不到 OptiFine 安装包")
+    items = optifine_versions(mc_version)
+    if not items:
+        raise RuntimeError(f"OptiFine 暂不支持 {mc_version}")
+    pick = next((i for i in items if i["version"] == version), items[0])
+    target = Path(game_dir or cfg.game_dir)
+    target.mkdir(parents=True, exist_ok=True)
+    _ensure_profiles(target)
+    jar_name = pick.get("filename") or f"OptiFine_{mc_version}_{pick['type']}_{pick['version']}.jar"
+    jar = target / "installers" / jar_name
+    urls = [f"{BMCL}/optifine/{mc_version}/{pick['type']}/{pick['version']}"]
+    _download_installer(urls, jar, on_progress, log)
     java_exe, _ = _java_for(mc_version)
-    code = _run_installer(jar, Path(cfg.game_dir), java_exe, log)
+    log(f"[OptiFine] {mc_version} {pick['label']}，使用 Java：{java_exe}")
+    code = _run_installer(jar, target, java_exe, log)
     if code != 0:
         raise RuntimeError(f"OptiFine 安装器退出码 {code}")
-    return "optifine"
+    vid = f"OptiFine-{mc_version}-{pick['version']}"
+    log(f"[OptiFine] 完成，版本 id：{vid}")
+    return vid
 
 
 def install(loader: str, mc_version: str, version: str = "", java_path: str = "",
@@ -369,6 +398,8 @@ def install(loader: str, mc_version: str, version: str = "", java_path: str = ""
         return install_forge(mc_version, version, on_progress, on_log, game_dir=game_dir)
     if loader == "neoforge":
         return install_neoforge(mc_version, version, on_progress, on_log, game_dir=game_dir)
+    if loader == "optifine":
+        return install_optifine(mc_version, version, on_progress, on_log, game_dir=game_dir)
     raise RuntimeError(f"不支持的加载器：{loader}")
 
 
@@ -381,4 +412,6 @@ def versions_for(loader: str, mc_version: str) -> list:
         return forge_versions(mc_version)
     if loader == "neoforge":
         return neo_versions(mc_version)
+    if loader == "optifine":
+        return [i["version"] for i in optifine_versions(mc_version)]
     return []

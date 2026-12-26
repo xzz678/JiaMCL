@@ -15,6 +15,10 @@ def main():
     if handle_memory_arg():
         return
 
+    # 整体界面缩小到 85%（窗口、字体、控件和弹窗一起缩放）。
+    # 尊重外部显式设置的 QT_SCALE_FACTOR。
+    os.environ.setdefault("QT_SCALE_FACTOR", "0.85")
+
     from PySide6.QtGui import QFont, QIcon
     from PySide6.QtWidgets import QApplication
 
@@ -32,7 +36,7 @@ def main():
                 except Exception:
                     ctypes.windll.user32.SetProcessDPIAware()
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-                "JiaMCL.1.8.43"
+                "JiaMCL.1.17.1"
             )
         except Exception:
             pass
@@ -47,6 +51,13 @@ def main():
     # 按配置恢复主题配色
     from ui import theme
     from core.config import cfg
+    # PCL 的 ToolDownloadThread：配置里的线程数要在导入 core.net 前生效；
+    # 显式设置 JIAMCL_DOWNLOAD_THREADS 时仍以环境变量为准。
+    try:
+        _threads = max(4, min(128, int(cfg.get("download_threads") or 64)))
+        os.environ.setdefault("JIAMCL_DOWNLOAD_THREADS", str(_threads))
+    except Exception:
+        pass
     theme.set_theme(str(cfg.get("theme") or theme.DEFAULT_THEME))
     theme.set_glass(bool(cfg.get("glass")))
     app.setStyleSheet(theme.QSS)
@@ -122,6 +133,86 @@ def main():
 
         QTimer.singleShot(1200, _min_test)
         QTimer.singleShot(6000, _dump_min)
+
+    if os.environ.get('JIAMCL_QQ_PLAY_TEST'):
+        from PySide6.QtCore import QTimer
+
+        log = os.path.join(os.environ.get('TEMP', '.'), 'jiamcl_qq_play_test.log')
+        qq_test_mode = str(os.environ.get('JIAMCL_QQ_PLAY_TEST') or '')
+
+        def _qq_write(text):
+            with open(log, 'a', encoding='utf-8') as f:
+                f.write(text + '\n')
+
+        def _qq_start():
+            try:
+                win.goto_page(4)
+                pg = win.music_page
+                pg._loading_recommend = True
+                if getattr(pg, 'audio', None) is not None:
+                    pg.audio.setVolume(0.0)
+                pg.load_like()
+                _qq_write('started')
+            except Exception as e:  # noqa: BLE001
+                _qq_write('start error: %r' % (e,))
+
+        def _qq_play():
+            try:
+                pg = win.music_page
+                _qq_write('mode=%r songs=%d hint=%r' % (
+                    qq_test_mode, len(pg.songs), pg.hint.text()))
+                pg.player.errorOccurred.connect(
+                    lambda *a: _qq_write('player error=%r string=%r meta=%r' % (
+                        pg.player.error(), pg.player.errorString(), pg.now_meta.text())))
+                if qq_test_mode in ('local', 'localdot'):
+                    from pathlib import Path
+                    folder = Path(os.environ.get('APPDATA', '')) / 'JiaMCL' / 'qqmusic_cache'
+                    files = sorted(p for p in folder.glob('*') if p.suffix.lower() in ('.m4a', '.mp3'))
+                    if not files:
+                        _qq_write('local test: no cache file')
+                        return
+                    _qq_write('local test: %s' % files[0].name)
+                    if qq_test_mode == 'localdot':
+                        win.music.on_online_start(pg)
+                    pg._play_local(str(files[0]))
+                else:
+                    if qq_test_mode == 'nodot':
+                        win.music.on_online_start = lambda *a, **k: None
+                    if qq_test_mode == 'defer':
+                        original_local = pg._play_local
+
+                        def _deferred_local(chosen, n=None, _orig=original_local):
+                            QTimer.singleShot(0, lambda: _orig(chosen, n))
+
+                        pg._play_local = _deferred_local
+                    pg.play_index(0)
+            except Exception as e:  # noqa: BLE001
+                _qq_write('play error: %r' % (e,))
+
+        def _qq_dump():
+            try:
+                pg = win.music_page
+                url = getattr(pg, '_current_url', '') or ''
+                from urllib.parse import urlsplit
+                parts = urlsplit(url)
+                _qq_write('final now=%r meta=%r state=%r status=%r qerr=%r qstr=%r pos=%r '
+                          'dur=%r fallback=%r url=%s://%s%s' % (
+                              pg.now_title.text(), pg.now_meta.text(),
+                              pg.player.playbackState(), pg.player.mediaStatus(),
+                              pg.player.error(), pg.player.errorString(),
+                              pg.player.position(), pg.player.duration(),
+                              getattr(pg, '_local_fallback', None),
+                              parts.scheme, parts.netloc, parts.path))
+                cache = os.path.join(os.environ.get('APPDATA', ''), 'JiaMCL', 'qqmusic_cache')
+                if os.path.isdir(cache):
+                    _qq_write('cache=%r' % sorted(os.listdir(cache)))
+            except Exception as e:  # noqa: BLE001
+                _qq_write('dump error: %r' % (e,))
+            app.quit()
+
+        QTimer.singleShot(1500, _qq_start)
+        QTimer.singleShot(9000, _qq_play)
+        QTimer.singleShot(22000, _qq_dump)
 
     if os.environ.get('JIAMCL_NETEASE_TEST'):
         from PySide6.QtCore import QTimer

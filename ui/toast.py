@@ -3,7 +3,7 @@ from PySide6.QtCore import QPropertyAnimation, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QGraphicsOpacityEffect, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from .theme import INK, MUTED, PRIMARY, PRIMARY_SOFT
+from .theme import BORDER, CARD, INK, MUTED, PRIMARY, PRIMARY_SOFT
 
 
 class Toast(QWidget):
@@ -55,8 +55,8 @@ class Toast(QWidget):
         r = self.rect().adjusted(1, 1, -1, -1)
         path = QPainterPath()
         path.addRoundedRect(r.x(), r.y(), r.width(), r.height(), 12, 12)
-        p.fillPath(path, QColor("#FFFFFF"))
-        p.setPen(QPen(QColor("#E9EDF3"), 1))
+        p.fillPath(path, QColor(CARD))
+        p.setPen(QPen(QColor(BORDER), 1))
         p.drawPath(path)
         # 左侧色条
         bar = QPainterPath()

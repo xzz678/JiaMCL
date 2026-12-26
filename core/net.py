@@ -1,8 +1,12 @@
-"""网络层：参考 PCL2 下载模型的多源回退下载器。
+"""网络层：PCL 下载模块的 Python 移植版。
 
-特性：
+PCL2 的下载器用全局 64 个下载线程动态切分 HTTP Range，小文件则直接整文件
+流式下载。这里保留同样的全局并发模型：
+
 - 官方源 + BMCLAPI / 模组站镜像多候选，坏源自动拉黑
-- 大文件按 HTTP Range 分片并发，源不支持 Range 时退回单线程
+- 所有文件共用全局下载槽（默认 64）；小文件并发整文件下载
+- 大文件按 HTTP Range 切成最多 64 段并用全局 Range 池并发下载
+- 探测只发一次 bytes=0-0，不再 HEAD + GET 两次请求；小文件不探测
 - 读流逐片超时 + 慢断保护；分片 .part 断点续传
 - 下载前磁盘空间预检；合并后尺寸 / SHA1 校验，失败可整体重试一次
 - 对外接口保持兼容：http_get / get_json / download_file / download_many
@@ -22,18 +26,32 @@ from pathlib import Path
 
 USER_AGENT = "JiaMCL/1.8.19 (Minecraft Launcher; Windows)"
 
-# 大文件分片阈值：超过该大小才按 Range 拆多线程
-SPLIT_MIN = 1024 * 1024
-# 单文件内部并发分片数
-CHUNK_COUNT = 4
-# 读流缓冲
-READ_BUF = 16 * 1024
+# PCL 的 ToolDownloadThread 默认 63，NetTaskThreadLimit = 设置值 + 1 = 64。
+# 所有并发下载（文件级 + Range 分片）共享这个全局下载槽，而不是每个文件各开
+# 一个线程池、把并发限制在 4 或 8。
+DOWNLOAD_THREADS = max(4, min(128, int(os.environ.get("JIAMCL_DOWNLOAD_THREADS", "64"))))
+# 大文件分片阈值；超过后用 HTTP Range 并发
+SPLIT_MIN = 512 * 1024
+# 单个 Range 分片的最小大小（小文件会合成更少的段）
+RANGE_CHUNK_MIN = 512 * 1024
+# 读流缓冲：PCL2 用 16KB，这里适当放大以降低 Python 循环开销
+READ_BUF = 64 * 1024
 # 距上次收到数据超过该秒数即判定慢断
 STALL_SECONDS = 8
 # 连接 / 单次读超时（秒）
 CONNECT_TIMEOUT = 20
 # 落盘预留空间
 DISK_HEADROOM = 5 * 1024 * 1024
+
+# 全局连接槽：覆盖小文件流式下载 + 大文件所有 Range 分片。文件调度线程只负责
+# 探测 / 提交 / 等待，不占用下载槽，因此不会和 Range 分片互相死锁。
+_DL_SLOTS = threading.BoundedSemaphore(DOWNLOAD_THREADS)
+# 文件级调度池（下载很多小文件时直接并发读流）与 Range 分片池分开，避免
+# 文件线程等待分片 future 时占满分片池。
+_FILE_POOL = ThreadPoolExecutor(max_workers=DOWNLOAD_THREADS,
+                                thread_name_prefix="jiamcl-file")
+_RANGE_POOL = ThreadPoolExecutor(max_workers=DOWNLOAD_THREADS,
+                                 thread_name_prefix="jiamcl-range")
 
 # 已校验文件缓存：{绝对路径: "sha1:size"}，避免每次安装重复哈希大文件
 _CACHE_LOCK = threading.Lock()
@@ -196,40 +214,37 @@ def _open(url: str, timeout: int, range_header: str = None, method: str = None):
 
 
 def _probe(url: str, timeout: int) -> tuple:
-    """探测文件大小与是否支持 Range。
+    """一次 Range GET 探测文件大小与 Range 支持，返回 (size, range_ok)。
 
-    返回 (size, range_ok)；size 为 -1 表示未知。
-    HEAD 取大小，再发一个 bytes=0-0 的 GET 确认是否返回 206 / Content-Range。
+    PCL2 不会对每个文件先 HEAD 再 GET；这里同样只发一次 bytes=0-0。
+    返回 206 / Content-Range 表示支持分片；返回 200 时关闭连接并按单流下载。
     """
     size = -1
-    try:
-        resp = _open(url, timeout, method="HEAD")
-        cl = resp.headers.get("Content-Length")
-        if cl and cl.isdigit():
-            size = int(cl)
-        resp.close()
-    except urllib.error.HTTPError as e:
-        if e.code not in (405, 501):
-            raise _SourceDead(url, e.code, f"HTTP {e.code}")
-    except (urllib.error.URLError, TimeoutError, OSError):
-        pass
-
-    # GET 单个字节，判断 Range 是否被支持
-    try:
-        resp = _open(url, timeout, "bytes=0-0")
-        cr = resp.headers.get("Content-Range")
-        status = resp.status
-        range_ok = status == 206 or bool(cr)
-        if cr and "/" in cr:
-            total = cr.rsplit("/", 1)[1].strip()
-            if total.isdigit():
-                size = int(total)
-        resp.close()
-        return size, range_ok
-    except urllib.error.HTTPError as e:
-        if e.code in (416, 404, 502, 403, 429):
-            raise _SourceDead(url, e.code, f"HTTP {e.code}")
-        return size, False
+    with _DL_SLOTS:
+        try:
+            resp = _open(url, timeout, "bytes=0-0")
+        except urllib.error.HTTPError as e:
+            if e.code in (404, 416, 403, 429, 502):
+                raise _SourceDead(url, e.code, f"HTTP {e.code}")
+            return size, False
+        try:
+            cr = resp.headers.get("Content-Range")
+            status = getattr(resp, "status", 0)
+            range_ok = status == 206 or bool(cr)
+            if cr and "/" in cr:
+                total = cr.rsplit("/", 1)[1].strip()
+                if total.isdigit():
+                    size = int(total)
+            if size < 0:
+                cl = resp.headers.get("Content-Length")
+                if cl and cl.isdigit():
+                    size = int(cl)
+            return size, range_ok
+        finally:
+            try:
+                resp.close()
+            except Exception:
+                pass
 
 
 def _read_all(url: str, timeout: int) -> bytes:
@@ -249,19 +264,27 @@ def _part_path(dest: Path, start: int, end: int) -> Path:
 
 
 def _plan_chunks(size: int) -> list:
-    if size < SPLIT_MIN:
-        return [(0, size - 1)]
-    n = min(CHUNK_COUNT, max(1, size // (SPLIT_MIN // 2)))
-    chunk = size // n
+    """PCL 风格切分：单文件最多切成全局线程数那么多段，大文件吃满 64 线程。"""
+    if size < SPLIT_MIN or size <= 0:
+        return [(0, max(0, size - 1))]
+    n = max(1, min(DOWNLOAD_THREADS, (size + RANGE_CHUNK_MIN - 1) // RANGE_CHUNK_MIN))
+    chunk = (size + n - 1) // n
     chunks = []
     for i in range(n):
         start = i * chunk
-        end = size - 1 if i == n - 1 else (start + chunk - 1)
+        if start >= size:
+            break
+        end = min(size - 1, start + chunk - 1)
         chunks.append((start, end))
     return chunks
 
 
 def _download_stream(src: str, dest: Path, on_bytes, timeout: int) -> Path:
+    with _DL_SLOTS:
+        return _download_stream_unlocked(src, dest, on_bytes, timeout)
+
+
+def _download_stream_unlocked(src: str, dest: Path, on_bytes, timeout: int) -> Path:
     """单线程整文件流式下载到 dest（临时文件 + 原子替换）。"""
     tmp = dest.with_suffix(dest.suffix + ".stream")
     last_recv = time.monotonic()
@@ -297,6 +320,12 @@ def _download_stream(src: str, dest: Path, on_bytes, timeout: int) -> Path:
 
 def _download_chunk(src: str, start: int, end: int, part: Path,
                    on_bytes, timeout: int) -> int:
+    with _DL_SLOTS:
+        return _download_chunk_unlocked(src, start, end, part, on_bytes, timeout)
+
+
+def _download_chunk_unlocked(src: str, start: int, end: int, part: Path,
+                             on_bytes, timeout: int) -> int:
     # 断点续传：分片已完整则直接复用
     if part.exists() and part.stat().st_size == end - start + 1:
         if on_bytes is not None:
@@ -362,11 +391,7 @@ def _merge_parts(dest: Path, chunks: list) -> None:
             if not part.exists():
                 raise RuntimeError(f"分片缺失：{part.name}")
             with open(part, "rb") as f:
-                while True:
-                    block = f.read(READ_BUF)
-                    if not block:
-                        break
-                    out.write(block)
+                shutil.copyfileobj(f, out, length=1024 * 1024)
     for start, end in chunks:
         part = _part_path(dest, start, end)
         try:
@@ -388,9 +413,13 @@ def _cleanup_parts(dest: Path) -> None:
 
 def _download_from_source(src: str, dest: Path, size: int, sha1: str,
                           on_bytes, timeout: int) -> Path:
-    probe_size, range_ok = _probe(src, timeout)
-    if probe_size >= 0:
-        size = probe_size
+    # 小文件不需要 Range 探测：直接一条 GET 流式下载，省掉 PCL2 也不会做的
+    # HEAD + Range 双请求。大文件或大小未知时才探测一次，便于并发分片。
+    range_ok = False
+    if size is None or size <= 0 or size >= SPLIT_MIN:
+        probe_size, range_ok = _probe(src, timeout)
+        if probe_size >= 0:
+            size = probe_size
 
     split = size >= SPLIT_MIN and range_ok and size > 0
     if not split:
@@ -398,21 +427,19 @@ def _download_from_source(src: str, dest: Path, size: int, sha1: str,
         _download_stream(src, dest, on_bytes, timeout)
     else:
         chunks = _plan_chunks(size)
-        workers = min(CHUNK_COUNT, len(chunks))
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = {
-                pool.submit(_download_chunk, src, start, end,
-                            _part_path(dest, start, end), on_bytes, timeout): (start, end)
-                for start, end in chunks
-            }
-            errors = []
-            for fut in futures:
-                try:
-                    fut.result()
-                except Exception as e:  # noqa: BLE001
-                    errors.append(e)
-            if errors:
-                raise errors[0]
+        futures = {
+            _RANGE_POOL.submit(_download_chunk, src, start, end,
+                               _part_path(dest, start, end), on_bytes, timeout): (start, end)
+            for start, end in chunks
+        }
+        errors = []
+        for fut in futures:
+            try:
+                fut.result()
+            except Exception as e:  # noqa: BLE001
+                errors.append(e)
+        if errors:
+            raise errors[0]
         _merge_parts(dest, chunks)
 
     # 合并后校验
@@ -504,14 +531,47 @@ def download_file(url: str, dest, size=None, use_mirror: bool = True,
     raise RuntimeError(f"下载失败：{Path(url).name}")
 
 
+def download_file_progress(url: str, dest, size=None, use_mirror: bool = True,
+                           timeout: int = 40, sha1: str = None,
+                           on_progress=None, label: str = "") -> Path:
+    """单文件下载，并把字节流速 / 百分比转换成下载管理卡片可用的进度文字。"""
+    prog = on_progress or (lambda *_a: None)
+    dest = Path(dest)
+    total = int(size or 0)
+    name = label or f"下载 {dest.name}"
+    got = 0
+    started = time.monotonic()
+    last_report = 0.0
+    prog(0.0, name)
+
+    def on_bytes(n):
+        nonlocal got, last_report
+        got += int(n or 0)
+        now = time.monotonic()
+        if now - last_report < 0.18:
+            return
+        last_report = now
+        speed = got / max(0.05, now - started)
+        pct = min(0.99, got / total) if total > 0 else 0.5
+        prog(pct, f"{speed / 1048576:.1f} MB/s · {name}")
+
+    download_file(url, dest, size, use_mirror=use_mirror, timeout=timeout,
+                  sha1=sha1, on_bytes=on_bytes)
+    prog(1.0, "下载完成")
+    return dest
+
+
 # ---------------------------------------------------------------------------
 # 批量并发下载
 # ---------------------------------------------------------------------------
 
 def download_many(tasks, on_progress=None, on_log=None, cancel=None,
-                  use_mirror: bool = True, workers: int = 8) -> int:
+                  use_mirror: bool = True, workers: int = DOWNLOAD_THREADS) -> int:
     """并发下载。tasks: [{url, path, size, sha1}]；返回失败数量。
 
+    使用 PCL 风格的全局下载池：小文件由 64 个文件线程并发流式下载，大文件
+    再交给全局 64 槽的 Range 池分片。workers 参数保留兼容，不再把并发限制在
+    8 或 10；真实的并发由 DOWNLOAD_THREADS 控制。
     进度文字带实时速度（MB/s），按 4 次/秒 限流，避免上千文件淹掉主线程。
     """
     total_bytes = sum((t.get("size") or 0) for t in tasks)
@@ -592,8 +652,13 @@ def download_many(tasks, on_progress=None, on_log=None, cancel=None,
     if on_log:
         on_log(f"开始下载 {total_count} 个文件…")
     emit(force=True)
-    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        list(pool.map(work, tasks))
+    # 全局文件池：不再为每个 download_many 调用临时创建 8/10 个线程
+    futures = [_FILE_POOL.submit(work, t) for t in tasks]
+    for fut in futures:
+        try:
+            fut.result()
+        except Exception:
+            pass
     _flush_cache()
     emit(force=True)
 
@@ -638,6 +703,18 @@ def http_get(url: str, timeout: int = 30, use_mirror: bool = True,
 
 def get_json(url: str, timeout: int = 30, use_mirror: bool = True) -> dict:
     return json.loads(http_get(url, timeout=timeout, use_mirror=use_mirror).decode("utf-8"))
+
+
+def ping(url: str, timeout: int = 6) -> int:
+    """测直连延迟（毫秒），失败返回 -1。"""
+    start = time.monotonic()
+    try:
+        req = _request(url)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            resp.read(64)
+        return int((time.monotonic() - start) * 1000)
+    except Exception:
+        return -1
 
 
 def human_size(n) -> str:

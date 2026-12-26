@@ -6,11 +6,12 @@ from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QProgressBar,
 from core import install
 from core.config import cfg
 
-from .theme import Badge, Card, HLine, icon_button, label, make_icon
-from .workers import log_to, progress_to, run_job
+from .theme import CARD, Badge, Card, HLine, icon_button, label, make_icon
+from .workers import log_to, progress_to
 
-LOADERS = [("vanilla", "原版"), ("fabric", "Fabric"),
-           ("forge", "Forge"), ("neoforge", "NeoForge")]
+LOADERS = [("vanilla", "原版"), ("fabric", "Fabric"), ("quilt", "Quilt"),
+           ("forge", "Forge"), ("neoforge", "NeoForge"),
+           ("optifine", "OptiFine")]
 
 
 class VersionDownloadDialog(QDialog):
@@ -26,7 +27,11 @@ class VersionDownloadDialog(QDialog):
         self.busy = False
         self.setWindowTitle("下载 " + version.get("id", ""))
         self.setFixedWidth(560)
-        self.setStyleSheet(win.styleSheet())
+        # 显式铺浅色底：Windows 深色模式下系统弹窗底色是暗色，
+        # 不铺底色会导致深色文字压在暗底上看不清
+        self.setObjectName("VersionDlg")
+        self.setStyleSheet(win.styleSheet()
+                            + f" QDialog#VersionDlg{{background:{CARD};}}")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(24, 22, 24, 20)
         lay.setSpacing(14)
@@ -121,8 +126,10 @@ class VersionDownloadDialog(QDialog):
         tips = {
             "vanilla": "原版只装本体，不加载任何 Mod",
             "fabric": "Fabric：轻量，多数整合包和优化 Mod 用它",
+            "quilt": "Quilt：Fabric 生态的分支，部分 Mod 兼容性更好",
             "forge": "Forge：老整合包主流，安装器自动装好",
             "neoforge": "NeoForge：1.20.2 以后的新分支，低版本不支持",
+            "optifine": "OptiFine：画质优化/光影，不装 Mod；高版本多配 Fabric",
         }
         self.loader_tip.setText(tips.get(key, ""))
 
@@ -156,13 +163,13 @@ class VersionDownloadDialog(QDialog):
         self.pick_btn.setEnabled(False)
         for b in self.loader_buttons.values():
             b.setEnabled(False)
-        self.bar.show()
-        self.bar.setValue(0)
         vid = self.version.get("id")
         loader = self.loader
         target = self.target
-        self.status.setText("准备安装…")
+        loader_label = dict(LOADERS).get(loader, loader)
         use_mirror = bool(cfg.get("use_mirror", True))
+        win = self.win
+        refresh = self.refresh
 
         def work(sig):
             log = log_to(sig)
@@ -171,11 +178,36 @@ class VersionDownloadDialog(QDialog):
                                           on_progress=prog, on_log=log,
                                           use_mirror=use_mirror)
 
-        job = run_job(work)
-        job.signals.log.connect(self.win.home.append_log)
-        job.signals.progress.connect(self._on_progress)
-        job.signals.done.connect(self._done)
-        job.signals.error.connect(self._failed)
+        def done(_res):
+            try:
+                win.home.refresh()
+            except Exception:
+                pass
+            try:
+                win.refresh_all()
+            except Exception:
+                pass
+            if refresh:
+                try:
+                    refresh()
+                except Exception:
+                    pass
+
+        title = f"安装 {vid}"
+        if loader != "vanilla":
+            title += f" · {loader_label}"
+        try:
+            win.downloads.start(title, work, kind="game",
+                                subtitle=f"{loader_label} · {target}",
+                                on_done=done)
+        except Exception as exc:  # noqa: BLE001
+            self.busy = False
+            self.go.setEnabled(True)
+            self.go.setText("开始安装")
+            self.status.setText(str(exc))
+            return
+        # 下载管理页会自动打开；关闭这个选版本弹窗，让主窗口露出来
+        self.accept()
 
     def _on_progress(self, pct, text=""):
         self.bar.setValue(int(pct))

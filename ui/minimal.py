@@ -129,14 +129,15 @@ class MinHome(QWidget):
         row.setSpacing(8)
         b1 = QPushButton("版本选择")
         b2 = QPushButton("版本设置")
-        for b, page in ((b1, 1), (b2, 7)):
+        for b, tab in ((b1, 0), (b2, 1)):
             b.setCursor(Qt.PointingHandCursor)
             b.setMinimumHeight(38)
             b.setStyleSheet(
                 "QPushButton{background:#FFFFFF; color:%s; border:1px solid #F0C9D8;"
                 "border-radius:11px; font-size:12.5px; font-weight:600;}"
                 "QPushButton:hover{background:%s;}" % (PRIMARY, _theme.PRIMARY_SOFT))
-            b.clicked.connect(lambda _=False, p=page: self.win.exit_minimal_and_goto(p))
+            b.clicked.connect(
+                lambda _=False, t=tab: self.win.exit_minimal_and_goto(1, tab=t))
             row.addWidget(b, 1)
         lv.addLayout(row)
 

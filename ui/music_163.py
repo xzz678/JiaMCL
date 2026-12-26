@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QLabel, QPushButton
 from core.config import DATA_DIR
 
 from .music_native import NativeQQPage
-from .workers import run_job
+from .workers import MEDIA_POOL, run_job
 
 
 class NeteasePage(NativeQQPage):
@@ -29,18 +29,10 @@ class NeteasePage(NativeQQPage):
                 lb.setText("网易云音乐")
         self.wx_btn.hide()
 
-        bar = self.login_btn.parentWidget()
-        bl = bar.layout() if bar is not None else None
         self.like_btn.setToolTip("同步手机网易云的「我喜欢的音乐」")
         self.login_btn.setText("  网易云登录")
 
-        # 全屏歌词按钮（父类靠点歌名进沉浸式，这里给一个显式入口）
-        self.immersive_btn = QPushButton("  全屏歌词")
-        self.immersive_btn.setObjectName("Ghost")
-        self.immersive_btn.setCursor(Qt.PointingHandCursor)
-        self.immersive_btn.clicked.connect(self.open_immersive)
-        if bl is not None:
-            bl.insertWidget(bl.count() - 1, self.immersive_btn)
+        # 全屏歌词按钮由父类统一提供（QQ 音乐 / 网易云通用）
 
     # ---------------- 登录
     def open_login(self):
@@ -103,16 +95,7 @@ class NeteasePage(NativeQQPage):
                 self._cover_cache[key] = pm
                 cb(pm)
                 return
-
-        def _cb(data):
-            pm = QPixmap()
-            if data and pm.loadFromData(data):
-                self._cover_cache[key] = pm
-                cb(pm)
-
-        job = run_job(lambda sig: self._fetch_cover(url, path))
-        job.signals.done.connect(_cb)
-        job.signals.error.connect(lambda _e: None)
+        self._queue_cover(key, lambda: self._fetch_cover(url, path), cb)
 
     # ---------------- 我喜欢（与手机同步）
     def load_like(self):
@@ -121,7 +104,7 @@ class NeteasePage(NativeQQPage):
             return
         self.hint.setText("正在同步「我喜欢」…")
 
-        job = run_job(lambda sig: self.qq.like_songs())
+        job = run_job(lambda sig: self.qq.like_songs(), pool=MEDIA_POOL)
         job.signals.done.connect(self._on_like)
         job.signals.error.connect(lambda e: self.hint.setText("同步失败：%s" % e))
 
@@ -137,7 +120,7 @@ class NeteasePage(NativeQQPage):
     def load_recommend(self):
         self.hint.setText("正在拉取热歌榜…")
 
-        job = run_job(lambda sig: self.qq.recommend())
+        job = run_job(lambda sig: self.qq.recommend(), pool=MEDIA_POOL)
         job.signals.done.connect(self._on_reco)
         job.signals.error.connect(lambda e: self.hint.setText("拉取失败：%s" % e))
 

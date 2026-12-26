@@ -5,14 +5,19 @@
 """
 import math
 import os
+import re
+from functools import lru_cache
 
-from PySide6.QtCore import (QEasingCurve, QPointF, QPropertyAnimation,
-                            QRectF, QSequentialAnimationGroup, QTimer, Qt)
+from PySide6.QtCore import (QEasingCurve, QParallelAnimationGroup, QPointF,
+                            QPropertyAnimation, QRectF,
+                            QSequentialAnimationGroup, Qt, QVariantAnimation)
 from PySide6.QtGui import (QColor, QFont, QIcon, QImage, QLinearGradient,
-                           QRadialGradient, QPainter, QPainterPath, QPen, QPixmap)
-from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsDropShadowEffect,
-                               QGraphicsScale, QLabel, QPushButton, QSizePolicy,
-                               QWidget)
+                           QRadialGradient, QPainter, QPainterPath, QPen, QPixmap,
+                           QVector3D)
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QFrame,
+                               QGraphicsDropShadowEffect, QGraphicsOpacityEffect,
+                               QGraphicsScale, QLabel, QPushButton,
+                               QSizePolicy, QWidget)
 
 from core.config import DATA_DIR
 from core.plat import font_stack_css, mono_stack_css, ui_font_name
@@ -86,6 +91,29 @@ PALETTES = {
         "swatch": "#5A6478",
     },
 }
+def _darken_palette(p: dict) -> dict:
+    """把一套强调色转换为深色界面配色（所有页面统一深色）。"""
+    out = dict(p)
+    base = QColor(p["primary"])
+    bg = QColor("#0d0f13")
+    r = (base.red() * 0.20 + bg.red() * 0.80)
+    g = (base.green() * 0.20 + bg.green() * 0.80)
+    b = (base.blue() * 0.20 + bg.blue() * 0.80)
+    out["primary_dark"] = base.lighter(138).name()
+    out["primary_light"] = base.lighter(162).name()
+    out["primary_soft"] = QColor(int(r), int(g), int(b)).name()
+    out["ink"] = "#E8ECF3"
+    out["muted"] = "#98A4B5"
+    out["border"] = "#303642"
+    out["page_bg"] = "#0B0D11"
+    out["card"] = "#1A1D24"
+    # swatch / label 保留原值，供设置页选择主题
+    return out
+
+
+for _key in list(PALETTES):
+    PALETTES[_key] = _darken_palette(PALETTES[_key])
+
 GLASS = False                     # 灵动视效（液态玻璃）开关
 DEFAULT_THEME = "sakura"
 _CURRENT = dict(PALETTES[DEFAULT_THEME])
@@ -101,6 +129,16 @@ MUTED = _CURRENT["muted"]
 CARD = _CURRENT["card"]
 PAGE_BG = _CURRENT["page_bg"]
 DANGER = "#E5484D"
+
+# 深色外壳色（#AARRGGBB）：所有页面统一深色，窗口背景纯黑、无光斑。
+GLASS_RAIL_FILL = QColor(12, 14, 18, 232)
+GLASS_RAIL_BORDER = QColor(255, 255, 255, 22)
+GLASS_PANEL_FILL = QColor(18, 21, 26, 228)
+GLASS_PANEL_BORDER = QColor(255, 255, 255, 24)
+GLASS_PAGE_FILL = QColor(15, 17, 22, 208)
+GLASS_PAGE_BORDER = QColor(255, 255, 255, 24)
+GLASS_INDICATOR_FILL = QColor(255, 255, 255, 22)
+GLASS_INDICATOR_BORDER = QColor(255, 255, 255, 34)
 
 _KEYS = ("primary", "primary_dark", "primary_light", "primary_soft",
          "ink", "muted", "border", "page_bg", "card")
@@ -132,6 +170,102 @@ def _arrow_asset() -> str:
 _ARROW = _arrow_asset()
 
 
+def _hex_rgb(token: str):
+    h = token.lstrip("#")
+    if len(h) == 3:
+        h = "".join(ch * 2 for ch in h)
+    if len(h) >= 8:
+        h = h[:6]
+    if len(h) != 6:
+        return None
+    try:
+        return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    except ValueError:
+        return None
+
+
+def _dark_surface_token(token: str, prop: str) -> str:
+    """把旧浅色主题的填充 / 描边文字转换为深色表面；保留强调色。"""
+    if not token.startswith("#"):
+        return token
+    rgb = _hex_rgb(token)
+    if rgb is None:
+        return token
+    r, g, b = rgb
+    lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+    mx, mn = max(rgb), min(rgb)
+    sat = (mx - mn) / 255.0
+    is_border = "border" in prop
+    if is_border:
+        if lum >= 0.70:
+            return "#303642" if (sat <= 0.30 or lum >= 0.90) else token
+        return token
+    if lum >= 0.90:
+        return "#262b34" if sat > 0.06 and lum < 0.985 else "#1a1d24"
+    if lum >= 0.80:
+        return "#262b34" if sat <= 0.30 else token
+    if lum >= 0.72:
+        return "#303642" if sat <= 0.30 else token
+    return token
+
+
+def _dark_text_token(token: str) -> str:
+    if not token.startswith("#"):
+        return token
+    rgb = _hex_rgb(token)
+    if rgb is None:
+        return token
+    r, g, b = rgb
+    lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+    sat = (max(rgb) - min(rgb)) / 255.0
+    if lum <= 0.34:
+        return "#E8ECF3"
+    if lum <= 0.68:
+        if sat > 0.34:       # 保留成功/警告/强调文字色
+            return token
+        return "#98A4B5"
+    return token
+
+
+_RGBA_WHITE_RE = re.compile(
+    r"rgba\(\s*255\s*,\s*255\s*,\s*255\s*,\s*([0-9.]+)\s*\)")
+_DECL_RE = re.compile(r"(?P<prop>[a-zA-Z-]+)\s*:\s*(?P<val>[^;{}]+)")
+_HEX_RE = re.compile(r"#[0-9a-fA-F]{3,8}\b")
+
+
+def darken_css(sheet: str) -> str:
+    """把界面里遗留的浅色样式自动转成深色（保留强调色与白字）。"""
+    if not sheet or not isinstance(sheet, str):
+        return sheet
+
+    def _decl(m):
+        prop = m.group("prop").lower()
+        val = m.group("val")
+        if prop == "color" or prop == "selection-color":
+            return f"{prop}: " + _HEX_RE.sub(lambda h: _dark_text_token(h.group(0)), val)
+        if prop in ("background", "background-color") or prop.startswith("border"):
+            def _surf(h):
+                return _dark_surface_token(h.group(0), prop)
+            val = _HEX_RE.sub(_surf, val)
+
+            def _rgba(mm):
+                try:
+                    a = float(mm.group(1))
+                except ValueError:
+                    return mm.group(0)
+                alpha = a / 255.0 if a > 1 else a
+                if alpha < 0.30:
+                    return mm.group(0)   # 低透明度白色是高光 / hover，保留
+                return f"rgba(30, 34, 42, {round(alpha, 2)})"
+            val = _RGBA_WHITE_RE.sub(_rgba, val)
+            val = re.sub(r"rgb\(\s*255\s*,\s*255\s*,\s*255\s*\)",
+                         "rgb(30, 34, 42)", val)
+            return f"{prop}: {val}"
+        return m.group(0)
+
+    return _DECL_RE.sub(_decl, sheet)
+
+
 def build_qss(p=None) -> str:
     c = p or _CURRENT
     primary, dark, light = c["primary"], c["primary_dark"], c["primary_light"]
@@ -146,16 +280,19 @@ QWidget {{
     font-size: 13px;
 }}
 QLabel {{ background: transparent; }}
+QDialog, QMessageBox, QInputDialog {{ background: {card}; color: {ink}; }}
+QMenu {{ background: {card}; color: {ink}; border: 1px solid {border}; }}
+QMenu::item:selected {{ background: {soft}; color: {dark}; }}
 
 #Card {{
     background: transparent;
     border: none;
-    border-radius: 20px;
+    border-radius: 14px;
 }}
 #CardSoft {{
     background: transparent;
     border: none;
-    border-radius: 18px;
+    border-radius: 14px;
 }}
 #Transparent {{ background: transparent; border: none; }}
 
@@ -166,6 +303,8 @@ QLabel#Muted {{ color: {muted}; font-size: 12px; }}
 QLabel#MutedSm {{ color: {muted}; font-size: 11px; }}
 QLabel#Accent {{ color: {dark}; font-weight: 600; }}
 QLabel#BigNumber {{ font-size: 19px; font-weight: 700; color: {ink}; }}
+QLabel#HeroTitle {{ font-size: 26px; font-weight: 700; color: {ink}; }}
+QLabel#HeroMeta {{ color: {muted}; font-size: 12px; }}
 
 QPushButton {{
     border: none;
@@ -174,9 +313,10 @@ QPushButton {{
 QPushButton#Primary {{
     background: {primary};
     color: #FFFFFF;
-    font-weight: 600;
-    border-radius: 10px;
-    padding: 8px 18px;
+    font-weight: 700;
+    font-size: 13.5px;
+    border-radius: 14px;
+    padding: 10px 22px;
 }}
 QPushButton#Primary:hover {{ background: {hover}; }}
 QPushButton#Primary:pressed {{ background: {dark}; }}
@@ -192,6 +332,25 @@ QPushButton#Ghost {{
 }}
 QPushButton#Ghost:hover {{ background: #FAFBFC; border-color: #D5DBE5; color: {ink}; }}
 QPushButton#Ghost:disabled {{ color: #B6BEC9; border-color: #EEF1F5; background: #FCFCFD; }}
+QPushButton#MiniGhost {{
+    background: {card};
+    color: #4B5563;
+    border: 1px solid #E3E8EF;
+    border-radius: 8px;
+    padding: 0;
+    font-size: 12px;
+    font-weight: 600;
+}}
+QPushButton#MiniGhost:hover {{ background: #FAFBFC; border-color: #D5DBE5; color: {ink}; }}
+
+QPushButton#QuickTile {{
+    background: rgba(255, 255, 255, 205);
+    border: 1px solid #E3E8EF;
+    border-radius: 14px;
+    font-weight: 600;
+}}
+QPushButton#QuickTile:hover {{ background: #FFFFFF; border-color: {light}; }}
+QPushButton#QuickTile:pressed {{ background: {soft}; border-color: {primary}; }}
 
 QPushButton#Soft {{
     background: transparent;
@@ -228,7 +387,7 @@ QPushButton#Tab {{
 QPushButton#Tab:hover {{ color: {ink}; }}
 QPushButton#Tab:checked {{ background: {card}; color: {dark}; }}
 
-QLineEdit, QComboBox {{
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
     background: {card};
     border: 1px solid #E3E8EF;
     border-radius: 10px;
@@ -255,6 +414,20 @@ QComboBox QAbstractItemView {{
     selection-background-color: {soft};
     selection-color: {dark};
 }}
+
+QCheckBox {{
+    color: {ink};
+    spacing: 8px;
+}}
+QCheckBox::indicator {{
+    width: 15px; height: 15px;
+    border: 1px solid #4A5260;
+    border-radius: 4px;
+    background: {card};
+}}
+QCheckBox::indicator:hover {{ border-color: {primary}; }}
+QCheckBox::indicator:checked {{ background: {primary}; border-color: {primary}; }}
+QRadioButton {{ color: {ink}; spacing: 8px; }}
 
 QProgressBar {{
     background: #EEF1F5;
@@ -314,7 +487,7 @@ QToolTip {{
 """
     if GLASS:
         base += _glass_qss()
-    return base
+    return darken_css(base)
 
 
 def _glass_qss() -> str:
@@ -385,7 +558,7 @@ QLabel#Muted, QLabel#MutedSm {{ color: {muted}; }}
 
 
 def set_glass(on: bool) -> bool:
-    """开关灵动视效，立即重建样式表并重绘。"""
+    """开关深色灵动视效；卡片为半透明深色磨砂，可透出壁纸 / 柔光。"""
     global GLASS
     GLASS = bool(on)
     app = QApplication.instance()
@@ -411,13 +584,8 @@ def bg_colors():
 
     没有自定义壁纸时，主窗口用这组颜色铺满背景，换主题即换背景。
     """
-    p = QColor(_CURRENT["primary"])
-    d = QColor(_CURRENT["primary_dark"])
-    ink = QColor(_CURRENT["ink"])
-    top = p.lighter(118)
-    mid = d
-    bottom = ink.darker(138)
-    return top.name(), mid.name(), bottom.name()
+    # 深色模式：无壁纸时也是纯黑，不铺渐变 / 光斑
+    return "#000000", "#000000", "#000000"
 
 
 def theme_names():
@@ -433,18 +601,90 @@ def resolve(color):
     for k in _KEYS:
         if s.lower() == base[k].lower() and _CURRENT[k].lower() != s.lower():
             return _CURRENT[k]
+    # 自绘卡片里遗留的浅色填充（#FFFFFF / #F3F5F8 / #E9EDF3 等）统一压成深色
+    if s.startswith("#"):
+        mapped = _dark_surface_token(s, "background")
+        if mapped != s:
+            return mapped
+        # 边框色
+        mapped = _dark_surface_token(s, "border")
+        if mapped != s:
+            return mapped
     return s
 
 
-def set_theme(name: str) -> str:
-    """切换配色：更新全局样式、已存在的内联样式与自绘控件。"""
+def _recolor_button_icons(old: dict, new: dict) -> None:
+    """把已存在按钮的强调色图标从旧主题色重着色到新主题色。
+
+    页面里大量图标是构造时用 make_icon(旧 PRIMARY_DARK) 生成的位图，
+    只改模块变量 / 样式表不会影响它们；这里直接按像素把旧强调色替换掉。
+    """
+    pairs = []
+    for k in ("primary", "primary_dark", "primary_light"):
+        oc, nc = QColor(old[k]), QColor(new[k])
+        if oc.rgb() != nc.rgb():
+            pairs.append((oc.red(), oc.green(), oc.blue(), nc.red(), nc.green(), nc.blue()))
+    if not pairs:
+        return
+    app = QApplication.instance()
+    if app is None:
+        return
+
+    def recolor(icon):
+        if icon.isNull():
+            return None
+        sizes = icon.availableSizes()
+        if not sizes:
+            return None
+        changed = False
+        out = QIcon()
+        for sz in sizes:
+            pm = icon.pixmap(sz)
+            if pm.isNull():
+                continue
+            img = pm.toImage().convertToFormat(QImage.Format_ARGB32)
+            w, h = img.width(), img.height()
+            for y in range(h):
+                for x in range(w):
+                    argb = img.pixel(x, y)
+                    a = (argb >> 24) & 0xFF
+                    if not a:
+                        continue
+                    r, g, b = (argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF
+                    for or_, og, ob, nr, ng, nb in pairs:
+                        if abs(r - or_) <= 2 and abs(g - og) <= 2 and abs(b - ob) <= 2:
+                            img.setPixel(x, y, (a << 24) | (nr << 16) | (ng << 8) | nb)
+                            changed = True
+                            break
+            npm = QPixmap.fromImage(img)
+            try:
+                npm.setDevicePixelRatio(pm.devicePixelRatio())
+            except Exception:
+                pass
+            out.addPixmap(npm)
+        return out if changed else None
+
+    for w in app.allWidgets():
+        if not isinstance(w, QAbstractButton):
+            continue
+        try:
+            icon = w.icon()
+            if icon.isNull():
+                continue
+            new_icon = recolor(icon)
+            if new_icon is not None:
+                w.setIcon(new_icon)
+                w.update()
+        except Exception:
+            continue
+
+
+def _commit_palette(new: dict, name: str) -> None:
+    """把一套配色写进全局令牌、全局样式表，并同步已加载模块与现存控件。"""
     global QSS, _CURRENT, PRIMARY, PRIMARY_DARK, PRIMARY_LIGHT, PRIMARY_SOFT
     global BORDER, INK, MUTED, CARD, PAGE_BG, _CURRENT_NAME
 
-    if name not in PALETTES:
-        name = DEFAULT_THEME
     old = dict(_CURRENT)
-    new = PALETTES[name]
     _CURRENT = dict(new)
     _CURRENT_NAME = name
 
@@ -461,16 +701,21 @@ def set_theme(name: str) -> str:
 
     # 让后续新建的控件也拿到新配色（pages/main_window 里是 from ... import）
     import sys
-    for mod_name in ("ui.pages", "ui.pages_extra", "ui.main_window", "ui.msa_dialog"):
-        mod = sys.modules.get(mod_name)
-        if mod is None:
+    # 所有 ui.* 模块里 from .theme import PRIMARY / ... 的绑定都要同步，
+    # 否则切换主题后重新构建的实例设置页 / 音乐页仍会沿用旧强调色（如绿色）。
+    _attr_map = (("PRIMARY", "primary"), ("PRIMARY_DARK", "primary_dark"),
+                 ("PRIMARY_LIGHT", "primary_light"), ("PRIMARY_SOFT", "primary_soft"),
+                 ("BORDER", "border"), ("INK", "ink"), ("MUTED", "muted"),
+                 ("PAGE_BG", "page_bg"), ("CARD", "card"))
+    for mod_name, mod in list(sys.modules.items()):
+        if mod is None or not (mod_name == "ui" or mod_name.startswith("ui.")):
             continue
-        for attr, key in (("PRIMARY", "primary"), ("PRIMARY_DARK", "primary_dark"),
-                          ("PRIMARY_LIGHT", "primary_light"), ("PRIMARY_SOFT", "primary_soft"),
-                          ("BORDER", "border"), ("INK", "ink"), ("MUTED", "muted"),
-                          ("PAGE_BG", "page_bg"), ("CARD", "card")):
+        for attr, key in _attr_map:
             if hasattr(mod, attr):
-                setattr(mod, attr, new[key])
+                try:
+                    setattr(mod, attr, new[key])
+                except Exception:
+                    pass
 
     app = QApplication.instance()
     if app is not None:
@@ -493,7 +738,89 @@ def set_theme(name: str) -> str:
                         ss = ss.replace(o, n).replace(o.upper(), n)
                     w.setStyleSheet(ss)
                 w.update()
+        # 位图图标不是样式表，单独将旧强调色像素替换成新强调色
+        try:
+            _recolor_button_icons(old, new)
+        except Exception:
+            pass
+
+
+def set_theme(name: str) -> str:
+    """切换内置配色：更新全局样式、已存在的内联样式与自绘控件。"""
+    if name not in PALETTES:
+        name = DEFAULT_THEME
+    _commit_palette(dict(PALETTES[name]), name)
     return name
+
+
+def _blend_white(c: QColor, t: float) -> QColor:
+    return QColor(
+        int(c.red() + (255 - c.red()) * t),
+        int(c.green() + (255 - c.green()) * t),
+        int(c.blue() + (255 - c.blue()) * t))
+
+
+def palette_from_accent(rgb) -> dict:
+    """由一个强调色 RGB 派生整套浅色卡片配色（深色文字保证弹窗可读）。"""
+    base = QColor(int(rgb[0]), int(rgb[1]), int(rgb[2]))
+    dark = base.darker(122)
+    light = base.lighter(142)
+    soft = _blend_white(base, 0.90)
+    return _darken_palette({
+        "label": "壁纸",
+        "primary": base.name(),
+        "primary_dark": dark.name(),
+        "primary_light": light.name(),
+        "primary_soft": soft.name(),
+        "ink": "#1B2433",
+        "muted": "#6B7686",
+        "border": "#E7ECF2",
+        "page_bg": "#F5F7FB",
+        "card": "#FFFFFF",
+        "swatch": base.name(),
+    })
+
+
+def accent_from_pixmap(pm):
+    """从壁纸 Pixmap 提取一个有饱和度的主色（按饱和度加权）；提取不到返回 None。"""
+    if pm is None or pm.isNull():
+        return None
+    try:
+        from PIL import Image
+        qimg = pm.toImage().convertToFormat(QImage.Format_RGBA8888)
+        w, h = qimg.width(), qimg.height()
+        data = bytes(qimg.bits())
+        img = Image.frombytes("RGBA", (w, h), data).convert("RGB")
+        img = img.resize((40, 40))
+        px = list(img.getdata())
+        rs = gs = bs = ws = 0.0
+        for r, g, b in px:
+            mx, mn = max(r, g, b), min(r, g, b)
+            s = 0 if mx == 0 else (mx - mn) / mx
+            l = mx / 255
+            if s > 0.16 and 0.16 < l < 0.94:
+                rs += r * s
+                gs += g * s
+                bs += b * s
+                ws += s
+        if ws <= 0:
+            return None
+        r = int(rs / ws)
+        g = int(gs / ws)
+        b = int(bs / ws)
+        # 主色偏暗时提亮一档，保证浅色卡片上的强调色看得清
+        if max(r, g, b) < 96:
+            r, g, b = min(255, int(r * 1.6 + 40)), min(255, int(g * 1.6 + 40)), min(255, int(b * 1.6 + 40))
+        return (r, g, b)
+    except Exception:
+        return None
+
+
+def apply_accent(rgb, name: str = "wallpaper") -> None:
+    """按壁纸主色联动整套配色（无壁纸时由调用方回落到内置主题）。"""
+    if not rgb:
+        return
+    _commit_palette(palette_from_accent(rgb), name)
 
 
 def with_shadow(widget, blur=18, dy=3, color=(120, 132, 150, 26)):
@@ -505,8 +832,8 @@ def with_shadow(widget, blur=18, dy=3, color=(120, 132, 150, 26)):
     return eff
 
 
-def make_icon(name: str, color: str = None, size: int = 20) -> QIcon:
-    color = color or PRIMARY
+@lru_cache(maxsize=512)
+def _make_icon_cached(name: str, color: str, size: int) -> QIcon:
     ss = 3
     pm = QPixmap(size * ss, size * ss)
     pm.fill(Qt.transparent)
@@ -570,6 +897,11 @@ def make_icon(name: str, color: str = None, size: int = 20) -> QIcon:
         p.drawLine(QPointF(c, s * 0.62), QPointF(s * 0.3, s * 0.38))
         p.drawLine(QPointF(c, s * 0.62), QPointF(s * 0.7, s * 0.38))
         p.drawLine(QPointF(s * 0.22, s * 0.82), QPointF(s * 0.78, s * 0.82))
+    elif name == "tasks":
+        for i in range(3):
+            y = s * (0.27 + i * 0.23)
+            p.drawEllipse(QPointF(s * 0.25, y), s * 0.045, s * 0.045)
+            p.drawLine(QPointF(s * 0.4, y), QPointF(s * 0.8, y))
     elif name == "mods":
         r = s * 0.15
         gap = s * 0.06
@@ -609,6 +941,13 @@ def make_icon(name: str, color: str = None, size: int = 20) -> QIcon:
     elif name == "search":
         p.drawEllipse(QPointF(s * 0.44, s * 0.44), s * 0.24, s * 0.24)
         p.drawLine(QPointF(s * 0.62, s * 0.62), QPointF(s * 0.8, s * 0.8))
+    elif name in ("chevron_left", "chevron_right"):
+        if name == "chevron_left":
+            a, b = s * 0.62, s * 0.42
+        else:
+            a, b = s * 0.42, s * 0.62
+        p.drawLine(QPointF(a, s * 0.26), QPointF(b, s * 0.5))
+        p.drawLine(QPointF(b, s * 0.5), QPointF(a, s * 0.74))
     elif name == "globe":
         p.drawEllipse(QPointF(c, c), s * 0.31, s * 0.31)
         p.drawEllipse(QPointF(c, c), s * 0.13, s * 0.31)
@@ -623,6 +962,22 @@ def make_icon(name: str, color: str = None, size: int = 20) -> QIcon:
         p.drawRoundedRect(QRectF(s * 0.18, s * 0.28, s * 0.64, s * 0.48), 3, 3)
         p.drawLine(QPointF(s * 0.18, s * 0.44), QPointF(s * 0.82, s * 0.44))
         p.drawLine(QPointF(c, s * 0.44), QPointF(c, s * 0.76))
+    elif name == "instance":
+        # 叠放的版本卡片
+        p.drawRoundedRect(QRectF(s * 0.16, s * 0.24, s * 0.68, s * 0.2), 2.5, 2.5)
+        p.drawRoundedRect(QRectF(s * 0.16, s * 0.56, s * 0.68, s * 0.2), 2.5, 2.5)
+        p.drawEllipse(QPointF(s * 0.29, s * 0.34), s * 0.035, s * 0.035)
+        p.drawEllipse(QPointF(s * 0.29, s * 0.66), s * 0.035, s * 0.035)
+    elif name == "world":
+        # 存档：方框地图 + 小山/定位点
+        p.drawRoundedRect(QRectF(s * 0.16, s * 0.2, s * 0.68, s * 0.6), 3, 3)
+        p.drawLine(QPointF(s * 0.18, s * 0.68), QPointF(s * 0.4, s * 0.46))
+        p.drawLine(QPointF(s * 0.4, s * 0.46), QPointF(s * 0.55, s * 0.61))
+        p.drawLine(QPointF(s * 0.55, s * 0.61), QPointF(s * 0.67, s * 0.5))
+        p.drawLine(QPointF(s * 0.67, s * 0.5), QPointF(s * 0.82, s * 0.68))
+        p.setBrush(QColor(color))
+        p.setPen(Qt.NoPen)
+        p.drawEllipse(QPointF(s * 0.66, s * 0.35), s * 0.06, s * 0.06)
     elif name == "music":
         # 双音符
         p.setPen(Qt.NoPen)
@@ -652,10 +1007,15 @@ def make_icon(name: str, color: str = None, size: int = 20) -> QIcon:
     return QIcon(pm)
 
 
+def make_icon(name: str, color: str = None, size: int = 20) -> QIcon:
+    """获取缓存图标；默认颜色先解析再进缓存，避免主题切换后拿到旧色。"""
+    return _make_icon_cached(name, color or PRIMARY, size)
+
+
 class Card(QFrame):
     """自绘卡片：不依赖样式表，父容器的 background 设置不会影响它。"""
 
-    def __init__(self, parent=None, soft=False, shadow=False, radius=20,
+    def __init__(self, parent=None, soft=False, shadow=False, radius=14,
                  fill=None, border=None):
         super().__init__(parent)
         self.radius = radius
@@ -667,9 +1027,52 @@ class Card(QFrame):
         # 否则 QSS 的方形 background 会在四个圆角处露白，把圆角填平成直角。
         self.setAttribute(Qt.WA_StyledBackground, False)
         self.setAutoFillBackground(False)
-        self.setStyleSheet("background: transparent; border: none;")
+        # 只清掉卡片自身的 QSS 背景，不能写成裸声明——否则会级联覆盖子控件，
+        # 导致卡片里的 Primary 按钮被铺成白底白字。
+        self.setStyleSheet("#Card, #CardSoft { background: transparent; border: none; }")
+        self._hover = 0.0
+        self._hover_anim = None
         if shadow:
             with_shadow(self, blur=16, dy=2, color=(120, 132, 150, 22))
+
+    # PCL MyCard 悬停阴影淡入淡出：进入 100ms、离开 200ms
+    def _animate_hover(self, target, duration):
+        if not self.isEnabled():
+            return
+        cur = float(getattr(self, "_hover", 0.0) or 0.0)
+        old = getattr(self, "_hover_anim", None)
+        if old is not None:
+            try:
+                old.stop()
+            except Exception:
+                pass
+        if abs(cur - target) < 0.005:
+            self._hover = float(target)
+            self.update()
+            return
+        anim = QVariantAnimation(self)
+        anim.setStartValue(cur)
+        anim.setEndValue(float(target))
+        anim.setDuration(int(duration))
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.valueChanged.connect(self._set_hover)
+        self._hover_anim = anim
+        anim.start()
+
+    def _set_hover(self, value):
+        try:
+            self._hover = float(value)
+        except (TypeError, ValueError):
+            self._hover = 0.0
+        self.update()
+
+    def enterEvent(self, event):  # noqa: N802
+        self._animate_hover(1.0, 100)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):  # noqa: N802
+        self._animate_hover(0.0, 220)
+        super().leaveEvent(event)
 
     @property
     def fill(self):
@@ -686,44 +1089,138 @@ class Card(QFrame):
         path = QPainterPath()
         path.addRoundedRect(r, self.radius, self.radius)
         if GLASS:
-            # 底色：上白下淡蓝的半透玻璃
+            # 底色：更通透的半透玻璃，让后面模糊的壁纸/光斑透出来
+            # 深色半透明磨砂：透出壁纸 / 静态柔光，又不影响浅色文字阅读
             col = QLinearGradient(r.topLeft(), r.bottomRight())
             base_tint = QColor(_CURRENT["primary_soft"])
-            c0 = QColor(255, 255, 255, 236)
-            c1 = QColor(255, 255, 255, 208)
-            c2 = QColor(base_tint.red(), base_tint.green(), base_tint.blue(), 196)
+            c0 = QColor(38, 44, 57, 196)
+            c1 = QColor(23, 27, 37, 172)
+            c2 = QColor(base_tint.red(), base_tint.green(), base_tint.blue(), 188)
             col.setColorAt(0.0, c0)
             col.setColorAt(0.5, c1)
             col.setColorAt(1.0, c2)
             p.fillPath(path, col)
 
-            # 左上角高光（液态玻璃的关键观感）
+            # 左上角轻微高光
             gloss = QLinearGradient(r.topLeft(), QPointF(r.center().x(), r.center().y()))
-            g0 = QColor(255, 255, 255, 130)
+            g0 = QColor(255, 255, 255, 34)
             g1 = QColor(255, 255, 255, 0)
             gloss.setColorAt(0.0, g0)
             gloss.setColorAt(1.0, g1)
             p.fillPath(path, gloss)
 
-            # 白边 + 内描线
-            p.setPen(QPen(QColor(255, 255, 255, 235), 1.6))
+            # 底部一层很淡的反光，增加玻璃厚度感
+            sheen = QLinearGradient(QPointF(r.center().x(), r.bottom()), r.bottomRight())
+            s0 = QColor(255, 255, 255, 16)
+            s1 = QColor(255, 255, 255, 0)
+            sheen.setColorAt(0.0, s0)
+            sheen.setColorAt(1.0, s1)
+            p.fillPath(path, sheen)
+
+            # 细亮边 + 内描线
+            p.setPen(QPen(QColor(255, 255, 255, 66), 1.3))
             p.drawPath(path)
             inner = QPainterPath()
             ir = r.adjusted(2.2, 2.2, -2.2, -2.2)
             inner.addRoundedRect(ir, max(2.0, self.radius - 2.2), max(2.0, self.radius - 2.2))
-            p.setPen(QPen(QColor(255, 255, 255, 70), 1))
+            p.setPen(QPen(QColor(255, 255, 255, 24), 1))
             p.drawPath(inner)
+            h = float(getattr(self, "_hover", 0.0) or 0.0)
+            if h > 0.01:
+                # 悬停：玻璃表面轻微提亮 + 亮边（PCL MyCard 的阴影动画）
+                p.fillPath(path, QColor(255, 255, 255, int(16 * h)))
+                p.setPen(QPen(QColor(255, 255, 255, int(58 * h)), 1.2))
+                p.drawPath(path)
             p.end()
             return
         p.fillPath(path, self._fill)
         if self._border and self._border.alpha():
             p.setPen(QPen(self._border, 1))
             p.drawPath(path)
+        h = float(getattr(self, "_hover", 0.0) or 0.0)
+        if h > 0.01:
+            p.fillPath(path, QColor(255, 255, 255, int(10 * h)))
+            p.setPen(QPen(QColor(255, 255, 255, int(54 * h)), 1.1))
+            p.drawPath(path)
+        p.end()
+
+
+def make_clickable_card(card, on_click, tip="点击卡片查看详情并选择版本"):
+    """让整张卡片可单击：标签放行鼠标事件，按钮（如“译”）仍然可点。"""
+    card.setCursor(Qt.PointingHandCursor)
+    card.setToolTip(tip)
+    for child in card.findChildren(QLabel):
+        child.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+
+    def _release(event):
+        if event.button() == Qt.LeftButton:
+            on_click()
+        QFrame.mouseReleaseEvent(card, event)
+
+    card.mouseReleaseEvent = _release
+
+
+class GlassPanel(QFrame):
+    """PCL-Living-Fork 风格的玻璃面板。
+
+    与 Card 不同，它不跟随“灵动视效”开关，颜色由调用方固定，专门用于
+    主窗口外壳（导航轨 / 二级侧栏 / 页面底板）。半透明填充叠在已经模糊的
+    壁纸背景上，做出磨砂玻璃的效果。
+    """
+
+    def __init__(self, parent=None, radius=14, fill=None, border=None,
+                 highlight=0.10, shadow=False):
+        super().__init__(parent)
+        self.radius = radius
+        self._fill = QColor(fill) if fill is not None else QColor(GLASS_PANEL_FILL)
+        self._border = QColor(border) if border is not None else QColor(GLASS_PANEL_BORDER)
+        self._highlight = max(0.0, min(1.0, float(highlight)))
+        self.setAttribute(Qt.WA_StyledBackground, False)
+        self.setAutoFillBackground(False)
+        self.setFrameShape(QFrame.NoFrame)
+        if shadow:
+            with_shadow(self, blur=22, dy=3, color=(0, 0, 0, 48))
+
+    @property
+    def fill(self):
+        return self._fill
+
+    @property
+    def border(self):
+        return self._border
+
+    def set_colors(self, fill=None, border=None):
+        if fill is not None:
+            self._fill = QColor(fill)
+        if border is not None:
+            self._border = QColor(border)
+        self.update()
+
+    def paintEvent(self, event):  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.6, 0.6, -0.6, -0.6)
+        path = QPainterPath()
+        path.addRoundedRect(r, self.radius, self.radius)
+        p.fillPath(path, self._fill)
+        if self._highlight > 0:
+            g = QLinearGradient(r.topLeft(), QPointF(r.center().x(), r.top() + r.height() * 0.62))
+            g.setColorAt(0.0, QColor(255, 255, 255, int(255 * self._highlight)))
+            g.setColorAt(1.0, QColor(255, 255, 255, 0))
+            p.fillPath(path, g)
+        if self._border.alpha():
+            p.setPen(QPen(self._border, 1.0))
+            p.drawPath(path)
         p.end()
 
 
 class GlassBlobs(QWidget):
-    """灵动视效的背景光斑：几团缓慢漂移的柔光，可整体关闭。"""
+    """灵动视效的背景柔光：静态缓存，可整体关闭。
+
+    背景光斑原来每 33ms 就重画一次整窗 6 个径向渐变；即使降到 10 FPS，
+    在全屏透明窗口里重绘一次也会把整窗合成一遍，常驻占用明显。现在改为
+    静态柔光背景，只在窗口出现 / 尺寸或主题变化时生成一次，不再持续重绘。
+    """
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -731,31 +1228,40 @@ class GlassBlobs(QWidget):
         self.setAttribute(Qt.WA_NoSystemBackground)
         self.setAttribute(Qt.WA_StyledBackground, False)
         self._t = 0.0
-        self._poll = QTimer(self)
-        self._poll.setInterval(33)
-        self._poll.timeout.connect(self._step)
+        self._cache = None
+        self._cache_key = None
+        self._cache_dirty = True
         self.enabled = True
 
     def set_active(self, on):
         self.enabled = bool(on)
         if on and GLASS:
-            self._poll.start()
             self.show()
         else:
-            self._poll.stop()
             self.hide()
+        self._cache_dirty = True
         self.update()
 
-    def _step(self):
-        self._t += 0.018
+    def invalidate(self):
+        self._cache = None
+        self._cache_key = None
+        self._cache_dirty = True
         self.update()
 
-    def paintEvent(self, event):  # noqa: N802
-        if not GLASS or not self.enabled:
-            return
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
+    def resizeEvent(self, event):  # noqa: N802
+        self._cache = None
+        self._cache_key = None
+        self._cache_dirty = True
+        super().resizeEvent(event)
+
+    def _build_cache(self):
         w, h = max(1, self.width()), max(1, self.height())
+        cw, ch = max(1, w // 4), max(1, h // 4)
+        cache = QPixmap(cw, ch)
+        cache.fill(Qt.transparent)
+        p = QPainter(cache)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.scale(cw / float(w), ch / float(h))
         clip = QPainterPath()
         clip.addRoundedRect(QRectF(0, 0, w, h), 16, 16)
         p.setClipPath(clip)
@@ -768,17 +1274,17 @@ class GlassBlobs(QWidget):
         blobs = (
             # (x, y, 半径系数, 颜色, 中心透明度)
             (0.30 + 0.18 * math.sin(t * 0.85),
-             0.18 + 0.16 * math.cos(t * 1.05), 0.86, primary, 104),
+             0.18 + 0.16 * math.cos(t * 1.05), 0.90, primary, 132),
             (0.76 + 0.14 * math.cos(t * 0.65 + 1.2),
-             0.82 + 0.12 * math.sin(t * 0.78 + 0.4), 0.78, light, 148),
+             0.82 + 0.12 * math.sin(t * 0.78 + 0.4), 0.82, light, 182),
             (0.58 + 0.16 * math.sin(t * 0.52 + 2.3),
-             0.32 + 0.14 * math.cos(t * 0.61 + 1.7), 0.62, white, 120),
+             0.32 + 0.14 * math.cos(t * 0.61 + 1.7), 0.66, white, 150),
             (0.10 + 0.13 * math.cos(t * 0.72 + 0.9),
-             0.76 + 0.14 * math.sin(t * 0.57 + 2.1), 0.66, deep, 64),
+             0.76 + 0.14 * math.sin(t * 0.57 + 2.1), 0.70, deep, 88),
             (0.90 + 0.11 * math.sin(t * 0.47 + 3.1),
-             0.12 + 0.11 * math.cos(t * 0.55 + 2.7), 0.54, white, 96),
+             0.12 + 0.11 * math.cos(t * 0.55 + 2.7), 0.58, white, 120),
             (0.46 + 0.20 * math.sin(t * 0.38 + 4.2),
-             0.62 + 0.18 * math.cos(t * 0.42 + 0.6), 0.70, primary, 58),
+             0.62 + 0.18 * math.cos(t * 0.42 + 0.6), 0.74, primary, 82),
         )
         for fx, fy, fr, col, alpha in blobs:
             cx, cy = fx * w, fy * h
@@ -793,7 +1299,23 @@ class GlassBlobs(QWidget):
             g.setColorAt(0.0, c0)
             g.setColorAt(0.55, c1)
             g.setColorAt(1.0, c2)
-            p.fillRect(self.rect(), g)
+            p.fillRect(QRectF(0, 0, w, h), g)
+        p.end()
+        return cache
+
+    def paintEvent(self, event):  # noqa: N802
+        if not GLASS or not self.enabled:
+            return
+        w, h = max(1, self.width()), max(1, self.height())
+        key = (w, h, _CURRENT.get("primary"), _CURRENT.get("primary_light"),
+               _CURRENT.get("primary_dark"))
+        if self._cache is None or self._cache_dirty or self._cache_key != key:
+            self._cache = self._build_cache()
+            self._cache_key = key
+            self._cache_dirty = False
+        p = QPainter(self)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        p.drawPixmap(self.rect(), self._cache, self._cache.rect())
         p.end()
 
 
@@ -942,23 +1464,56 @@ def icon_button(name, color=None, size=18, text="", obj="Soft", tip=""):
     return btn
 
 
-def add_press_bounce(btn):
-    """按压时轻微缩小，再用 OutBack 弹性回弹，增加 Q 弹手感。"""
-    def _bounce():
-        eff = QGraphicsScale(btn)
+def bounce_button(btn):
+    """按压时轻微缩暗，再回弹恢复（PCL MyButton 的按压反馈）。
+
+    使用 QGraphicsOpacityEffect 实现；QGraphicsScale 不是 QGraphicsEffect，
+    不能直接塞给 setGraphicsEffect。按压期间已有未结束的动画会被替换。
+    """
+    if btn is None:
+        return
+    try:
+        old = getattr(btn, "_bounce_anim", None)
+        if old is not None:
+            try:
+                old.stop()
+            except Exception:
+                pass
+        eff = QGraphicsOpacityEffect(btn)
         btn.setGraphicsEffect(eff)
-        down = QPropertyAnimation(eff, b"xScale", btn)
-        down.setDuration(80)
-        down.setStartValue(1.0)
-        down.setEndValue(0.95)
-        up = QPropertyAnimation(eff, b"xScale", btn)
-        up.setDuration(180)
-        up.setEasingCurve(QEasingCurve.OutBack)
-        up.setStartValue(0.95)
-        up.setEndValue(1.0)
-        seq = QSequentialAnimationGroup(btn)
-        seq.addAnimation(down)
-        seq.addAnimation(up)
-        btn._bounce_anim = seq
-        seq.start()
-    btn.pressed.connect(_bounce)
+        anim = QPropertyAnimation(eff, b"opacity", btn)
+        anim.setDuration(270)
+        anim.setStartValue(1.0)
+        anim.setKeyValueAt(0.22, 0.62)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(QEasingCurve.OutBack)
+        btn._bounce_anim = anim
+        anim.start()
+    except Exception:
+        pass
+
+
+def add_press_bounce(btn):
+    """给按钮安装一次按压回弹（全局过滤器会对未安装的按钮自动补上）。"""
+    if getattr(btn, "_press_bounce_installed", False):
+        return
+    btn._press_bounce_installed = True
+    btn.pressed.connect(lambda b=btn: bounce_button(b))
+
+
+# 所有页面统一的深色模式：拦截之后任何 QWidget.setStyleSheet 的浅色字面量。
+# 首页的浅色「启动游戏」按钮通过 _keep_light_style 显式豁免。
+_orig_qwidget_setstylesheet = QWidget.setStyleSheet
+
+
+def _dark_setstylesheet(self, sheet):
+    try:
+        if (isinstance(sheet, str) and sheet
+                and not getattr(self, "_keep_light_style", False)):
+            sheet = darken_css(sheet)
+    except Exception:
+        pass
+    return _orig_qwidget_setstylesheet(self, sheet)
+
+
+QWidget.setStyleSheet = _dark_setstylesheet

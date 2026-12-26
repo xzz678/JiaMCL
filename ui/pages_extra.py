@@ -16,9 +16,10 @@ from core.config import cfg
 from core.net import human_size
 
 from .pages import ModsPage
+from .motion import MotionStack
 from .theme import (PRIMARY, PRIMARY_DARK, PRIMARY_SOFT, Avatar, Badge, Card,
-                    HLine, icon_button, label, make_icon)
-from .workers import run_job
+                    HLine, icon_button, label, make_clickable_card, make_icon)
+from .workers import log_to, progress_to, run_job
 
 
 def _scroll_body(widget, spacing=12):
@@ -46,10 +47,11 @@ class PackView(QWidget):
              "datapacks": "datapack"}
     NOUN = {"resourcepacks": "资源包", "shaderpacks": "光影", "datapacks": "数据包"}
 
-    def __init__(self, win, kind):
+    def __init__(self, win, kind, on_open_detail=None):
         super().__init__()
         self.win = win
         self.kind = kind
+        self.on_open_detail = on_open_detail
         noun = self.NOUN[kind]
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -97,7 +99,8 @@ class PackView(QWidget):
         lay.addLayout(head)
 
         self.browser = ModsPage(win, self.PTYPE[kind], embedded=True,
-                                on_installed=self.refresh)
+                                on_installed=self.refresh,
+                                on_open_detail=on_open_detail)
         lay.addWidget(self.browser, 1)
 
         self.refresh()
@@ -212,10 +215,11 @@ class ModpackPage(QWidget):
 
     SOURCES = [("", "全部"), ("modrinth", "Modrinth")]
 
-    def __init__(self, win, embedded=True):
+    def __init__(self, win, embedded=True, on_open_detail=None):
         super().__init__()
         self.win = win
         self.rows = []
+        self.on_open_detail = on_open_detail
         self._loaded_versions = False
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -408,7 +412,7 @@ class ModpackPage(QWidget):
 
         mid = QVBoxLayout()
         mid.setSpacing(3)
-        title = (hit.get("title") or "").strip() or "未命名"
+        title = (hit.get("display_title") or hit.get("title") or "").strip() or "未命名"
         row1 = QHBoxLayout()
         row1.setSpacing(8)
         t_lbl = label(title[:40], "H3")
@@ -448,13 +452,30 @@ class ModpackPage(QWidget):
         mid.addLayout(meta)
         h.addLayout(mid, 1)
 
-        btn = QPushButton("安装")
-        btn.setObjectName("Primary")
-        btn.setCursor(Qt.PointingHandCursor)
-        btn.setFixedSize(76, 34)
-        btn.clicked.connect(lambda _=False, hh=hit, b=btn: self.install(hh, b))
-        h.addWidget(btn)
+        # 点击整行进入整合包详情页，在里面挑版本；不再在卡片上直接安装。
+        make_clickable_card(w, lambda h=hit: self.open_detail(h))
         return w
+
+    def open_detail(self, hit):
+        _query, mc, _cat = self._filters()
+        if self.on_open_detail is not None:
+            self.on_open_detail(hit, "modpack", mc, "", self._after_detail)
+            return
+        from .detail_dialog import ProjectDetailDialog
+        dlg = ProjectDetailDialog(self.win, hit, "modpack", mc, "",
+                                  on_installed=self._after_detail)
+        dlg.exec()
+
+    def _after_detail(self):
+        self.status.setText("整合包已安装，可在「实例」页查看")
+        try:
+            self.win.home.refresh()
+        except Exception:
+            pass
+        try:
+            self.win.instances.refresh()
+        except Exception:
+            pass
 
     @staticmethod
     def _meta(text):
@@ -500,25 +521,21 @@ class ModpackPage(QWidget):
 
     # ---- 安装 ----
     def install(self, hit, btn):
-        name = hit.get("title") or "整合包"
+        name = hit.get("display_title") or hit.get("title") or "整合包"
         btn.setEnabled(False)
         btn.setText("安装中")
         key = "modpack:" + str(hit.get("id"))
-        self.win.progress_toast(key, f"安装整合包 · {name}", "准备中…")
 
         def work(sig):
             from core import modpacks
             return modpacks.install(hit.get("id"), "",
-                                    on_progress=lambda pct, text="": sig.progress.emit(pct, text),
-                                    on_log=lambda line: sig.log.emit(line))
+                                    on_progress=progress_to(sig),
+                                    on_log=log_to(sig))
 
-        job = run_job(work)
-        job.signals.log.connect(self.win.home.append_log)
-        job.signals.progress.connect(
-            lambda pct, text="": self.win.progress_toast(
-                key, f"安装整合包 · {name}", text or f"{int(pct * 100)}%"))
-        job.signals.done.connect(lambda inst: self._done(key, btn, inst))
-        job.signals.error.connect(lambda msg: self._failed(key, btn, msg))
+        self.win.downloads.start(f"安装整合包 · {name}", work, kind="modpack",
+                                 subtitle=str(hit.get("id") or ""),
+                                 on_done=lambda inst: self._done(key, btn, inst),
+                                 on_error=lambda msg: self._failed(key, btn, msg))
 
     def install_local(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -527,21 +544,16 @@ class ModpackPage(QWidget):
             return
         name = os.path.basename(path)
         key = "modpack:local"
-        self.win.progress_toast(key, f"安装整合包 · {name}", "读取中…")
 
         def work(sig):
             from core import modpacks
-            return modpacks.install_file(path,
-                                         on_progress=lambda pct, text="": sig.progress.emit(pct, text),
-                                         on_log=lambda line: sig.log.emit(line))
+            return modpacks.install_file(path, on_progress=progress_to(sig),
+                                         on_log=log_to(sig))
 
-        job = run_job(work)
-        job.signals.log.connect(self.win.home.append_log)
-        job.signals.progress.connect(
-            lambda pct, text="": self.win.progress_toast(
-                key, f"安装整合包 · {name}", text or f"{int(pct * 100)}%"))
-        job.signals.done.connect(lambda inst: self._done(key, None, inst))
-        job.signals.error.connect(lambda msg: self._failed(key, None, msg))
+        self.win.downloads.start(f"安装整合包 · {name}", work, kind="modpack",
+                                 subtitle=path,
+                                 on_done=lambda inst: self._done(key, None, inst),
+                                 on_error=lambda msg: self._failed(key, None, msg))
 
     def _done(self, key, btn, inst):
         self.win.finish_progress(key, "整合包已就绪", seconds=4)
@@ -580,12 +592,13 @@ class ContentPage(QWidget):
         title_box = QVBoxLayout()
         title_box.setSpacing(2)
         title_box.addWidget(label("资源", "H1"))
-        title_box.addWidget(label("模组、资源包、光影、数据包：已装的能启停，热门的一键装", "Muted"))
+        title_box.addWidget(label("模组、整合包、资源包、光影、数据包：点击卡片查看详情并选择版本", "Muted"))
         head.addLayout(title_box)
         head.addStretch(1)
         lay.addLayout(head)
 
-        tabs = Card(shadow=False, radius=14, fill="#F3F5F8", border=None)
+        self.tabs_card = Card(shadow=False, radius=14, fill="#F3F5F8", border=None)
+        tabs = self.tabs_card
         tabs.setFixedHeight(40)
         tl = QHBoxLayout(tabs)
         tl.setContentsMargins(4, 4, 4, 4)
@@ -603,24 +616,84 @@ class ContentPage(QWidget):
             self.group.addButton(b, idx)
             self.tab_buttons[key] = b
         tl.addStretch(1)
-        lay.addWidget(tabs)
 
-        self.stack = QStackedWidget()
-        lay.addWidget(self.stack, 1)
+        # 二级（资源列表）→ 三级（资源详情）包在同一个会做转场的栈里
+        self.stack = MotionStack()
+        self.list_host = QWidget()
+        list_lay = QVBoxLayout(self.list_host)
+        list_lay.setContentsMargins(0, 0, 0, 0)
+        list_lay.setSpacing(12)
+        list_lay.addWidget(tabs)
+        list_lay.addWidget(self.stack, 1)
 
-        self.mods = ModsPage(win, "mod", embedded=True)
+        # 内嵌资源详情页：不弹独立窗口，返回按钮切回原来的分类列表
+        self.detail_host = QWidget()
+        self.detail_lay = QVBoxLayout(self.detail_host)
+        self.detail_lay.setContentsMargins(0, 0, 0, 0)
+        self.detail_lay.setSpacing(8)
+        self.body_stack = MotionStack()
+        self.body_stack.addWidget(self.list_host)
+        self.body_stack.addWidget(self.detail_host)
+        lay.addWidget(self.body_stack, 1)
+        self._detail_view = None
+
+        self.mods = ModsPage(win, "mod", embedded=True,
+                             on_open_detail=self._open_detail)
         self.stack.addWidget(self.mods)
-        self.modpacks = ModpackPage(win)
+        self.modpacks = ModpackPage(win, on_open_detail=self._open_detail)
         self.stack.addWidget(self.modpacks)
         self.views = {}
         for kind in ("resourcepacks", "shaderpacks", "datapacks"):
-            v = PackView(win, kind)
+            v = PackView(win, kind, on_open_detail=self._open_detail)
             self.views[kind] = v
             self.stack.addWidget(v)
 
         self.tab_buttons["mods"].setChecked(True)
 
+    def _open_detail(self, hit, project_type, mc_version, loader, on_installed=None):
+        self._clear_detail()
+        from .detail_dialog import ProjectDetailDialog
+        header = QWidget()
+        hl = QHBoxLayout(header)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(0)
+        back = QPushButton("  返回资源列表")
+        back.setObjectName("Ghost")
+        back.setIcon(make_icon("chevron_left", PRIMARY_DARK, 15))
+        back.setCursor(Qt.PointingHandCursor)
+        back.clicked.connect(self._close_detail)
+        hl.addWidget(back)
+        hl.addStretch(1)
+        detail = ProjectDetailDialog(self.win, hit, project_type, mc_version, loader,
+                                     on_installed=on_installed, embedded=True)
+        detail.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self._detail_view = detail
+        self.detail_lay.addWidget(header)
+        self.detail_lay.addWidget(detail, 1)
+        detail.show()
+        # 用 MotionStack 做淡入 + 上滑转场，而不是整页瞬间替换
+        self.body_stack.setCurrentIndex(1)
+
+    def _clear_detail(self):
+        while self.detail_lay.count():
+            item = self.detail_lay.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        self._detail_view = None
+
+    def _close_detail(self):
+        if self.body_stack.currentIndex() == 1:
+            self.body_stack.setCurrentIndex(0)
+        # 详情页内容等转场结束后再清，避免旧页快照变成空白；若期间又打开了
+        # 另一个详情则不清理新内容。
+        QTimer.singleShot(320, lambda: self._clear_detail()
+                          if self.body_stack.currentIndex() == 0 else None)
+        self.refresh()
+
     def switch(self, index):
+        if self.body_stack.currentIndex() == 1:
+            self._close_detail()
         self.stack.setCurrentIndex(index)
         key = self.TABS[index][0]
         if key == "mods":
@@ -1148,15 +1221,24 @@ class OnlinePage(QWidget):
             self.e4_state.setText("正在下载 e4mc %s（MC %s），装进「%s」的 mods…"
                                  % (chosen.get("version_number") or "-",
                                     self._fmt_mc(chosen.get("game_versions")), v["name"]))
-            job = run_job(lambda sig: mods_api.install_version_obj(
-                chosen, "mod", mods_dir=base / "mods"))
+
+            def work(sig):
+                return mods_api.install_version_obj(
+                    chosen, "mod", mods_dir=base / "mods",
+                    on_log=log_to(sig), on_progress=progress_to(sig))
         else:
             self.e4_state.setText("正在从 Modrinth 找 e4mc（%s / %s），装进「%s」的 mods…"
                                  % (ver, loader, v["name"]))
-            job = run_job(lambda sig: mods_api.install_mod(
-                "e4mc", ver, loader, mods_dir=base / "mods"))
-        job.signals.done.connect(self._on_e4_done)
-        job.signals.error.connect(self._on_e4_err)
+
+            def work(sig):
+                return mods_api.install_mod(
+                    "e4mc", ver, loader, mods_dir=base / "mods",
+                    on_log=log_to(sig), on_progress=progress_to(sig))
+
+        self.win.downloads.start("安装 e4mc", work, kind="mod",
+                                 subtitle=f"{ver} · {loader} · {v['name']}",
+                                 on_done=self._on_e4_done,
+                                 on_error=self._on_e4_err)
 
     def _on_e4_done(self, path):
         self.e4_btn.setEnabled(True)

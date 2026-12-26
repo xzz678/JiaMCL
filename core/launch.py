@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading as _threading
@@ -41,6 +42,55 @@ def _flatten_args(entries, features=None) -> list:
                 elif isinstance(value, str):
                     out.append(value)
     return out
+
+
+def _split_user_args(text) -> list:
+    """把版本独立设置里的参数文本切成启动参数；支持简单引号。"""
+    text = str(text or "").strip()
+    if not text:
+        return []
+    try:
+        import shlex
+        parts = shlex.split(text, posix=True)
+        return [a.strip('"').strip("'") for a in parts
+                if a and a not in ('""', "''")]
+    except Exception:
+        return [a.strip('"').strip("'") for a in text.split()
+                if a.strip('"').strip("'")]
+
+
+def _version_ge(ver, target=(1, 20)) -> bool:
+    """判断 MC 版本是否不低于目标（快照按 1.20 前后的周版本估算）。"""
+    v = str(ver or "").strip()
+    m = re.match(r"^(\d+)\.(\d+)(?:\.(\d+))?", v)
+    if m:
+        parts = (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
+        return parts >= (target[0], target[1], 0)
+    m = re.match(r"^(\d{2})w(\d{2})[a-z]$", v, re.I)
+    if m:
+        year, week = int(m.group(1)), int(m.group(2))
+        # 23w14a 起支持 quickPlayMultiplayer（1.20）
+        return (year, week) >= (23, 14)
+    return False
+
+
+def _parse_server(text) -> tuple:
+    s = str(text or "").strip()
+    if not s:
+        return "", 0
+    if s.startswith("["):
+        end = s.find("]")
+        if end > 0:
+            host = s[1:end]
+            rest = s[end + 1:]
+            if rest.startswith(":") and rest[1:].isdigit():
+                return host, int(rest[1:])
+            return host, 25565
+    if s.count(":") == 1:
+        host, port = s.rsplit(":", 1)
+        if port.isdigit():
+            return host.strip(), int(port)
+    return s, 25565
 
 
 def _local_version_json(gd: Path, vid: str):
@@ -93,7 +143,14 @@ def client_jar_path(gd: Path, vid: str) -> Path:
 
 
 def resolve_game_dir(vid: str) -> Path:
-    """版本隔离：版本目录里有 mods / saves / options.txt，就把它当游戏目录（PCL、HMCL 都这么放）。"""
+    """版本隔离：交给实例数据层（auto / on / off 三种模式，PCL 式按版本独立）。"""
+    try:
+        from . import instances
+        inst = instances.get(vid)
+        if inst:
+            return Path(instances.instance_dir(inst))
+    except Exception:
+        pass
     root = Path(cfg.game_dir)
     vdir = root / "versions" / vid
     for name in ("mods", "saves", "options.txt", "config",
@@ -136,13 +193,28 @@ def _ensure_natives(lib_root: Path, native_arts, dest: Path) -> int:
 
 
 def build_command(version_id: str, java_exe: str = "", memory_mb: int = None,
-                  game_dir: str = "") -> tuple:
+                  game_dir: str = "", quick_world: str = "") -> tuple:
     root = Path(cfg.game_dir)
     vdir = root / "versions" / version_id
     json_file = vdir / f"{version_id}.json"
     if not json_file.exists():
         raise RuntimeError(f"未安装版本 {version_id}")
+    inst = {}
+    try:
+        from . import instances
+        inst = instances.get(version_id) or {}
+    except Exception:
+        inst = {}
+    if memory_mb is None:
+        try:
+            meta_mem = int(inst.get("memory_mb") or 0)
+        except Exception:
+            meta_mem = 0
+        if meta_mem > 0:
+            memory_mb = meta_mem
     vj = resolve_version_json(root, version_id)
+    if not vj:
+        raise RuntimeError(f"版本 {version_id} 信息缺失，请重新安装该版本")
     gdir = Path(game_dir) if game_dir else resolve_game_dir(version_id)
     gdir.mkdir(parents=True, exist_ok=True)
 
@@ -169,11 +241,17 @@ def build_command(version_id: str, java_exe: str = "", memory_mb: int = None,
     classpath_entries = []
     jar = client_jar_path(root, version_id)
     lib_root = root / "libraries"
+    # 先校验原生库压缩包是否存在；缺失的提前报出，避免进游戏后缺 dll/so 直接崩
+    missing_natives = []
+    for nat in native_arts:
+        njar = lib_root / str(nat.get("path") or "")
+        if not njar.exists():
+            missing_natives.append(str(nat.get("path") or "native"))
     try:
         _ensure_natives(lib_root, native_arts, natives)
     except Exception:
         pass
-    missing_libs = []
+    missing_libs = list(missing_natives)
     for art in artifacts:
         p = lib_root / art["path"]
         if not p.exists():
@@ -231,7 +309,8 @@ def build_command(version_id: str, java_exe: str = "", memory_mb: int = None,
 
     if not java_exe:
         major = (vj.get("javaVersion") or {}).get("majorVersion") or 8
-        java_exe = java_mod.find_java(major, cfg.get("java_path", ""))
+        preferred_java = str(inst.get("java") or "").strip() or cfg.get("java_path", "")
+        java_exe = java_mod.find_java(major, preferred_java)
     if not java_exe:
         raise RuntimeError("没有可用的 Java 运行时，请先在「Java」页面下载")
 
@@ -244,6 +323,21 @@ def build_command(version_id: str, java_exe: str = "", memory_mb: int = None,
     else:
         legacy = vj.get("minecraftArguments") or ""
         game_args = legacy.split()
+
+    # 版本独立设置：附加 JVM / 游戏参数，以及启动后自动进入服务器
+    jvm_args = list(jvm_args or []) + _split_user_args(inst.get("jvm_args"))
+    game_args = list(game_args or []) + _split_user_args(inst.get("game_args"))
+    server_host, server_port = _parse_server(inst.get("server"))
+    if server_host:
+        if _version_ge(inst.get("version") or ""):
+            game_args.extend(["--quickPlayMultiplayer",
+                              f"{server_host}:{server_port}"])
+        else:
+            game_args.extend(["--server", server_host,
+                              "--port", str(server_port)])
+    if quick_world and _version_ge(inst.get("version") or ""):
+        # 1.20+ 的 quickPlay：启动后直接进入指定存档文件夹
+        game_args.extend(["--quickPlaySingleplayer", str(quick_world)])
 
     jvm_args = [_sub(a, variables).strip() for a in jvm_args]
     # 有些整合包（PCL 生成的 json）把 natives 拆成 natives/java、jna、lwjgl、netty 四个子目录，
@@ -327,7 +421,7 @@ def stop_game(force: bool = True) -> bool:
 
 
 def launch(version_id: str, on_log=None, on_exit=None, memory_mb: int = None,
-           game_dir: str = ""):
+           game_dir: str = "", quick_world: str = ""):
     log = on_log or (lambda *_: None)
     try:
         account = cfg.get("account") or {}
@@ -340,16 +434,27 @@ def launch(version_id: str, on_log=None, on_exit=None, memory_mb: int = None,
                 auth.ensure_valid()
     except Exception as e:  # noqa: BLE001
         log(f"[账号] 令牌续期失败，仍使用当前令牌：{e}")
+    inst = {}
+    try:
+        from . import instances
+        inst = instances.get(version_id) or {}
+    except Exception:
+        inst = {}
     gdir = Path(game_dir) if game_dir else resolve_game_dir(version_id)
-    if cfg.get("memory_optimize"):
+    optimize = cfg.get("memory_optimize")
+    if inst.get("memory_optimize") is not None:
+        optimize = bool(inst.get("memory_optimize"))
+    if optimize:
         try:
             from . import memory as _mem
-            freed = _mem.optimize_memory(relaunch=False)
+            # 非管理员时通过 UAC 提权到辅助进程；用户取消则只跳过优化，不阻止启动。
+            freed = _mem.optimize_memory(relaunch=True)
             if freed:
                 log(f"[内存] 已释放约 {freed} MB 系统缓存")
         except Exception as e:  # noqa: BLE001
             log(f"[内存] 优化跳过：{e}")
-    cmd, vj = build_command(version_id, memory_mb=memory_mb, game_dir=str(gdir))
+    cmd, vj = build_command(version_id, memory_mb=memory_mb, game_dir=str(gdir),
+                            quick_world=quick_world)
     log("启动命令已生成，正在拉起游戏…")
     log("[游戏目录] " + str(gdir))
     log("java " + " ".join(cmd[1:4]) + " …")

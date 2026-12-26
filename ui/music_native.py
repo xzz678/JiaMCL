@@ -7,7 +7,7 @@ import random
 import urllib.request
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QMenu,
                                QPushButton, QScrollArea, QSizePolicy, QSlider,
@@ -19,7 +19,7 @@ from core.plat import open_path
 from . import theme as _theme
 from .theme import (Badge, Card, PRIMARY, PRIMARY_DARK, icon_button, label,
                     make_icon)
-from .workers import run_job
+from .workers import COVER_POOL, MEDIA_POOL, run_job
 
 try:
     from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
@@ -144,7 +144,13 @@ class Row(QWidget):
 
         play = icon_button("play", PRIMARY_DARK, 14, "  播放", "Soft")
         play.clicked.connect(lambda _=False, i=idx: self.page.play_index(i))
+        self.play_btn = play
         lay.addWidget(play)
+
+    def retheme(self):
+        self.play_btn.setIcon(make_icon("play", PRIMARY_DARK, 14))
+        if self.heart is not None:
+            self._sync_heart()
 
     def _sync_heart(self):
         if self.heart is None:
@@ -184,6 +190,7 @@ class NativeQQPage(QWidget):
         self._current_url = ""
         self._local_fallback = False
         self._cover_cache = {}
+        self._cover_pending = {}
         self._loading_recommend = False
         self.mode = "loop"
         self.immersive = None
@@ -198,71 +205,92 @@ class NativeQQPage(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
 
-        # ---------------- 顶栏
+        # ---------------- 顶栏（搜索一行，账号 / 歌单操作单独一行，避免横向挤爆）
         bar = Card()
-        bl = QHBoxLayout(bar)
+        bl = QVBoxLayout(bar)
         bl.setContentsMargins(16, 10, 12, 10)
         bl.setSpacing(8)
-        bl.addWidget(label("QQ 音乐", "H2"))
+
+        top_row = QHBoxLayout()
+        top_row.setSpacing(8)
+        top_row.addWidget(label("QQ 音乐", "H2"))
         self.state_badge = Badge("未登录", "gray")
-        bl.addWidget(self.state_badge)
+        top_row.addWidget(self.state_badge)
 
         self.search = QLineEdit()
         self.search.setPlaceholderText("搜歌名 / 歌手 / 专辑，回车搜索")
-        self.search.setMinimumWidth(220)
+        self.search.setMinimumWidth(180)
         self.search.returnPressed.connect(self.do_search)
-        bl.addWidget(self.search, 1)
+        top_row.addWidget(self.search, 1)
 
         reco_btn = QPushButton("推荐")
         reco_btn.setObjectName("Ghost")
         reco_btn.setCursor(Qt.PointingHandCursor)
         reco_btn.setToolTip("回到热歌榜推荐")
         reco_btn.clicked.connect(self.load_recommend)
-        bl.addWidget(reco_btn)
+        top_row.addWidget(reco_btn)
 
         search_btn = QPushButton("搜索")
         search_btn.setObjectName("Primary")
         search_btn.setCursor(Qt.PointingHandCursor)
         search_btn.clicked.connect(self.do_search)
-        bl.addWidget(search_btn)
+        top_row.addWidget(search_btn)
+        bl.addLayout(top_row)
+
+        actions_row = QHBoxLayout()
+        actions_row.setSpacing(6)
+        left_actions = QHBoxLayout()
+        left_actions.setSpacing(6)
 
         self.login_btn = QPushButton("  扫码登录")
         self.login_btn.setObjectName("Ghost")
         self.login_btn.setIcon(make_icon("user", PRIMARY_DARK, 15))
         self.login_btn.setCursor(Qt.PointingHandCursor)
         self.login_btn.clicked.connect(self.open_login)
-        bl.addWidget(self.login_btn)
+        left_actions.addWidget(self.login_btn)
 
         self.wx_btn = QPushButton("  微信登录")
         self.wx_btn.setObjectName("Ghost")
         self.wx_btn.setIcon(make_icon("user", PRIMARY_DARK, 15))
         self.wx_btn.setCursor(Qt.PointingHandCursor)
         self.wx_btn.clicked.connect(self.open_wx_login)
-        bl.addWidget(self.wx_btn)
+        left_actions.addWidget(self.wx_btn)
 
         self.like_btn = QPushButton("  我喜欢")
         self.like_btn.setObjectName("Ghost")
         self.like_btn.setCursor(Qt.PointingHandCursor)
         self.like_btn.setToolTip("账号「我喜欢」歌单：登录后从云端同步，没登录时是本机收藏")
         self.like_btn.clicked.connect(self.load_like)
-        bl.addWidget(self.like_btn)
+        left_actions.addWidget(self.like_btn)
 
         self.plist_btn = QPushButton("  歌单")
         self.plist_btn.setObjectName("Ghost")
         self.plist_btn.setCursor(Qt.PointingHandCursor)
         self.plist_btn.setToolTip("账号里的歌单：我喜欢 + 自建歌单，点开直接听")
         self.plist_btn.clicked.connect(self.show_playlists)
-        bl.addWidget(self.plist_btn)
+        left_actions.addWidget(self.plist_btn)
+
+        actions_row.addLayout(left_actions)
+        actions_row.addStretch(1)
 
         self.logout_btn = QPushButton("退出登录")
         self.logout_btn.setObjectName("Ghost")
         self.logout_btn.setCursor(Qt.PointingHandCursor)
         self.logout_btn.clicked.connect(self.logout)
-        bl.addWidget(self.logout_btn)
+        actions_row.addWidget(self.logout_btn)
 
         web = icon_button("globe", PRIMARY_DARK, 15, "  网页版", "Ghost")
         web.clicked.connect(self.open_browser)
-        bl.addWidget(web)
+        actions_row.addWidget(web)
+        self.web_btn = web
+        self.immersive_btn = icon_button("music", PRIMARY_DARK, 15,
+                                         "  歌词", "Ghost")
+        self.immersive_btn.setToolTip("在主页面显示滚动歌词（不另开窗口）")
+        self.immersive_btn.clicked.connect(self.open_immersive)
+        actions_row.addWidget(self.immersive_btn)
+        self.actions_left = left_actions
+        self.actions_row = actions_row
+        bl.addLayout(actions_row)
         lay.addWidget(bar)
 
         # ---------------- 列表（卡片包一层，浅色页面里不悬空）
@@ -293,13 +321,13 @@ class NativeQQPage(QWidget):
         pl.setContentsMargins(14, 10, 14, 10)
         pl.setSpacing(10)
 
-        # 左侧改为专辑封面：点一下进全屏歌词
+        # 左侧改为专辑封面：点一下在主页面打开歌词
         self.bar_cover = ClickLabel()
         self.bar_cover.setFixedSize(44, 44)
         self.bar_cover.setAlignment(Qt.AlignCenter)
         self.bar_cover.setText("♪")
         self.bar_cover.setCursor(Qt.PointingHandCursor)
-        self.bar_cover.setToolTip("点封面进入全屏歌词")
+        self.bar_cover.setToolTip("点封面在主页面查看歌词")
         self.bar_cover.setStyleSheet(
             "background:#F1F3F7; border-radius:10px; color:#A9B2BF; font-size:15px;")
         self.bar_cover.clicked.connect(self.open_immersive)
@@ -314,7 +342,7 @@ class NativeQQPage(QWidget):
         info.setSpacing(1)
         self.now_title = ClickLabel("未在播放")
         self.now_title.setCursor(Qt.PointingHandCursor)
-        self.now_title.setToolTip("点歌名进入沉浸式播放")
+        self.now_title.setToolTip("点歌名在主页面查看滚动歌词")
         self.now_title.clicked.connect(self.open_immersive)
         self.now_title.setStyleSheet("font-size:12.5px; font-weight:600;")
         self.now_title.setMaximumWidth(280)
@@ -346,10 +374,12 @@ class NativeQQPage(QWidget):
         prev = icon_button("prev", PRIMARY_DARK, 14, "", "Soft", "上一首")
         prev.clicked.connect(self.prev_track)
         pl.addWidget(prev)
+        self.prev_btn = prev
         pl.addWidget(self.play_btn)
         nxt = icon_button("next", PRIMARY_DARK, 14, "", "Soft", "下一首")
         nxt.clicked.connect(lambda: self.next_track(False))
         pl.addWidget(nxt)
+        self.next_btn = nxt
         lay.addWidget(player_bar)
 
         self.player = None
@@ -424,7 +454,7 @@ class NativeQQPage(QWidget):
             self.hint.setText("「我喜欢」是账号歌单：先扫码登录 QQ 音乐")
             return
         self.hint.setText("正在同步账号「我喜欢」…")
-        job = run_job(lambda sig: self.qq.liked_songs(300))
+        job = run_job(lambda sig: self.qq.liked_songs(300), pool=MEDIA_POOL)
         job.signals.done.connect(self._on_like_cloud)
         job.signals.error.connect(lambda e: self._on_like_cloud(None, str(e)))
 
@@ -453,7 +483,7 @@ class NativeQQPage(QWidget):
             self.win.show_toast("歌单", "先登录再同步账号歌单", seconds=3)
             return
         self.hint.setText("正在读取账号歌单…")
-        job = run_job(lambda sig: self.qq.playlists())
+        job = run_job(lambda sig: self.qq.playlists(), pool=MEDIA_POOL)
         job.signals.done.connect(self._on_playlists)
         job.signals.error.connect(lambda e: self.hint.setText("歌单读取失败：%s" % e))
 
@@ -477,7 +507,7 @@ class NativeQQPage(QWidget):
 
     def load_playlist(self, pid):
         self.hint.setText("正在打开歌单…")
-        job = run_job(lambda sig: self.qq.playlist_songs(pid))
+        job = run_job(lambda sig: self.qq.playlist_songs(pid), pool=MEDIA_POOL)
         job.signals.done.connect(self._on_playlist)
         job.signals.error.connect(lambda e: self.hint.setText("歌单打开失败：%s" % e))
 
@@ -497,7 +527,7 @@ class NativeQQPage(QWidget):
         self.hint.setText(f"正在搜索「{keyword}」…")
         qq = self.qq
 
-        job = run_job(lambda sig: qq.search(keyword, 30))
+        job = run_job(lambda sig: qq.search(keyword, 30), pool=MEDIA_POOL)
         job.signals.done.connect(lambda rows: self._fill(rows, keyword))
         job.signals.error.connect(lambda e: self.hint.setText(f"搜索失败：{e}"))
 
@@ -508,7 +538,7 @@ class NativeQQPage(QWidget):
         self._loading_recommend = True
         self.hint.setText("正在加载推荐…")
         qq = self.qq
-        job = run_job(lambda sig: qq.recommend(30))
+        job = run_job(lambda sig: qq.recommend(30), pool=MEDIA_POOL)
         job.signals.done.connect(self._on_recommend)
         job.signals.error.connect(self._on_recommend)
 
@@ -574,15 +604,39 @@ class NativeQQPage(QWidget):
                 return
         url = (f"https://y.gtimg.cn/music/photo_new/T002R{size}x{size}M000"
                f"{albummid}.jpg")
+        self._queue_cover(key, lambda: self._fetch_cover(url, path), cb)
 
-        def _cb(data):
+    def _queue_cover(self, key, fetch, cb):
+        """把同封面的请求合并；下载放到独立小线程池，不占用主任务线程池。"""
+        pending = self._cover_pending.get(key)
+        if pending is not None:
+            pending.append(cb)
+            return
+        self._cover_pending[key] = [cb]
+
+        def _finish(data):
+            callbacks = self._cover_pending.pop(key, [])
             pm = QPixmap()
             if data and pm.loadFromData(data):
                 self._cover_cache[key] = pm
-                cb(pm)
+            else:
+                pm = QPixmap()
+            for callback in callbacks:
+                try:
+                    callback(pm if not pm.isNull() else None)
+                except Exception:
+                    pass
 
-        job = run_job(lambda sig: self._fetch_cover(url, path))
-        job.signals.done.connect(_cb)
+        def _failed(_err):
+            for callback in self._cover_pending.pop(key, []):
+                try:
+                    callback(None)
+                except Exception:
+                    pass
+
+        job = run_job(lambda sig: fetch(), pool=COVER_POOL)
+        job.signals.done.connect(_finish)
+        job.signals.error.connect(_failed)
 
     def _fetch_cover(self, url, path):
         try:
@@ -631,7 +685,7 @@ class NativeQQPage(QWidget):
         self._local_fallback = False
         qq = self.qq
         mid = song["mid"]
-        job = run_job(lambda sig: qq.song_url(mid))
+        job = run_job(lambda sig: qq.song_url(mid), pool=MEDIA_POOL)
         job.signals.done.connect(lambda url, s=song: self._start_url(url, s))
         job.signals.error.connect(lambda e: self.now_meta.setText(f"取地址失败：{e}"))
 
@@ -650,47 +704,101 @@ class NativeQQPage(QWidget):
         self.now_meta.setText(f"{song['singer']} · 加载中…")
         try:
             self.player.setSource(QUrl(url))
+            self.play_btn.setEnabled(True)
             self.player.play()
         except Exception as e:
             self.now_meta.setText(str(e))
+        QTimer.singleShot(6000, lambda u=url: self._watchdog(u))
 
-    def _on_error(self, *_a):
-        # 直链播不了就下载到本地再播一次
-        if self._local_fallback or not self._current_url or self.player is None:
-            if self.player is not None:
-                self.now_meta.setText("播放出错，换一首试试")
-            return
-        self._local_fallback = True
-        url = self._current_url
-        self.now_meta.setText("直链播放失败，正在下载…")
-        job = run_job(lambda sig: self._download(url))
-        job.signals.done.connect(self._play_local)
-        job.signals.error.connect(lambda e: self.now_meta.setText(f"下载失败：{e}"))
-
-    def _download(self, url) -> str:
+    def _cache_path(self, url) -> Path:
         cache = Path(DATA_DIR) / "qqmusic_cache"
         cache.mkdir(parents=True, exist_ok=True)
         name = Path(url.split("?")[0]).name or "song.mp3"
-        dest = cache / name
+        return cache / name
+
+    def _watchdog(self, url):
+        """直链若 6 秒仍卡在加载，就改用本地缓存，避免一直停在加载中。"""
+        if (self._local_fallback or url != self._current_url
+                or self.player is None):
+            return
+        try:
+            state = self.player.playbackState()
+            status = self.player.mediaStatus()
+        except Exception:
+            return
+        if state == QMediaPlayer.StoppedState and status in (
+                QMediaPlayer.NoMedia, QMediaPlayer.LoadingMedia,
+                QMediaPlayer.StalledMedia):
+            self._start_cache_fallback(url)
+
+    def _start_cache_fallback(self, url):
+        if self._local_fallback or not url or self.player is None:
+            return
+        self._local_fallback = True
+        # 直链偶发失败时自动改用本地缓存，不再把中间过程显示成错误；
+        # 只有下载和本地播放也失败时才提示最终失败。
+        self.now_meta.setText("正在切换为本地缓存播放…")
+        job = run_job(lambda sig: self._download(url), pool=MEDIA_POOL)
+        job.signals.done.connect(self._play_local)
+        job.signals.error.connect(lambda e: self.now_meta.setText(f"下载失败：{e}"))
+
+    def _on_error(self, *_a):
+        # 直链播不了就下载到本地再播一次
+        if self.player is None:
+            return
+        if self._local_fallback:
+            # 切到缓存流程后，旧直链源迟到的错误不打扰界面；
+            # 只有本地文件真正播放失败时才提示最终错误。
+            try:
+                local = self.player.source().isLocalFile()
+            except Exception:
+                local = False
+            if local:
+                self.now_meta.setText("播放出错，换一首试试")
+            return
+        if not self._current_url:
+            self.now_meta.setText("播放出错，换一首试试")
+            return
+        self._start_cache_fallback(self._current_url)
+
+    def _download(self, url) -> str:
+        dest = self._cache_path(url)
         if dest.exists() and dest.stat().st_size > 0:
             return str(dest)
-        tmp = dest.with_suffix(".part")
+        tmp = dest.with_name(dest.name + f".{random.randrange(1 << 30)}.part")
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=30) as r, open(tmp, "wb") as f:
-            while True:
-                chunk = r.read(256 * 1024)
-                if not chunk:
-                    break
-                f.write(chunk)
-        os.replace(tmp, dest)
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r, open(tmp, "wb") as f:
+                while True:
+                    chunk = r.read(256 * 1024)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+            if tmp.stat().st_size <= 0:
+                raise RuntimeError("歌曲文件为空")
+            os.replace(tmp, dest)
+        except Exception:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
         return str(dest)
 
     def _play_local(self, path):
         if not path or self.player is None:
             return
-        self.now_meta.setText(self.now_meta.text().replace("正在下载…", "本地缓存播放"))
-        self.player.setSource(QUrl.fromLocalFile(path))
-        self.player.play()
+        if 0 <= self.index < len(self.songs):
+            song = self.songs[self.index]
+            self.now_meta.setText(f"{song['singer']} · 本地缓存播放")
+        else:
+            self.now_meta.setText("本地缓存播放")
+        try:
+            self.player.setSource(QUrl.fromLocalFile(path))
+            self.play_btn.setEnabled(True)
+            self.player.play()
+        except Exception as e:
+            self.now_meta.setText(str(e))
 
     def toggle_play(self):
         if self.player is None:
@@ -799,10 +907,40 @@ class NativeQQPage(QWidget):
             self.audio.setVolume(0.7)
 
     def retheme(self):
+        """主题变化后把音乐页的所有强调色图标 / 行内按钮重新上色。"""
         self.update()
-        self.play_btn.setIcon(make_icon("play", PRIMARY_DARK, 16))
+        playing = False
+        try:
+            playing = (self.player is not None and QMediaPlayer is not None
+                       and self.player.playbackState() == QMediaPlayer.PlayingState)
+        except Exception:
+            playing = False
+        self.play_btn.setIcon(make_icon("pause" if playing else "play",
+                                        PRIMARY_DARK, 16))
         self.setStyleSheet(self._bg_qss())
         if hasattr(self, "slider"):
             self.slider.setStyleSheet(self._slider_qss())
+        for b, icon, size in (
+                (getattr(self, "login_btn", None), "user", 15),
+                (getattr(self, "wx_btn", None), "user", 15),
+                (getattr(self, "web_btn", None), "globe", 15),
+                (getattr(self, "immersive_btn", None), "music", 15),
+                (getattr(self, "prev_btn", None), "prev", 14),
+                (getattr(self, "next_btn", None), "next", 14)):
+            if b is not None:
+                try:
+                    b.setIcon(make_icon(icon, PRIMARY_DARK, size))
+                except Exception:
+                    pass
+        for row in self.findChildren(Row):
+            try:
+                row.retheme()
+            except Exception:
+                pass
         for w in self.findChildren(Card):
             w.update()
+        if self.immersive is not None:
+            try:
+                self.immersive.retheme()
+            except Exception:
+                pass

@@ -25,7 +25,7 @@ class SiteAccountDialog(QDialog):
         title = QLabel("JiaMC 账号")
         title.setStyleSheet("font-size:17px; font-weight:800;")
         lay.addWidget(title)
-        self.sub = QLabel("登录后可以同步配置、接收公告；密码只走你自己的服务器。")
+        self.sub = QLabel("登录后可以同步配置、接收公告。")
         self.sub.setWordWrap(True)
         self.sub.setStyleSheet("color:#98A2B3; font-size:11.5px;")
         lay.addWidget(self.sub)
@@ -96,7 +96,7 @@ class SiteAccountDialog(QDialog):
         self.email.setVisible(mode == "reg")
         self.go.setText("  注册并登录" if mode == "reg" else "  登录")
         self.sub.setText(
-            "注册只需要用户名和密码，账号存在你自己的 VPS 上。"
+            "注册只需要用户名和密码。"
             if mode == "reg" else
             "登录后可以同步配置、接收公告；密码只走你自己的服务器。")
 

@@ -217,7 +217,7 @@ class AIAssistantDialog(QDialog):
 
         # 先看是不是「操作启动器」的指令，命中就直接执行，不走网络
         try:
-            win = self.parent()
+            win = getattr(self, "win", None) or self.parent()
             if win is not None and hasattr(win, "ai_action"):
                 handled, reply = win.ai_action(q)
                 if handled:
@@ -225,8 +225,15 @@ class AIAssistantDialog(QDialog):
                     self.bubble(reply, mine=False)
                     self.busy(False)
                     return
-        except Exception:
-            pass
+                if reply:
+                    self.history.append(("助手", reply))
+                    self.bubble(reply, mine=False)
+                    self.busy(False)
+                    return
+        except Exception as e:
+            self.bubble("操作执行出错：%s" % str(e), mine=False)
+            self.busy(False)
+            return
 
         self.busy(True)
         hist = list(self.history[-8:])

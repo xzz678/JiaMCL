@@ -35,8 +35,22 @@ class Job(QRunnable):
 
 _ALIVE = set()
 
+# 封面下载会一次排几百个任务（例如 300 首「我喜欢」）。单独放一个低并发
+# 线程池，避免把全局线程池占满后把播放取地址、下载等关键任务堵在队尾。
+COVER_POOL = QThreadPool()
+COVER_POOL.setMaxThreadCount(3)
+# 音乐搜索 / 歌单同步 / 播放地址 / 缓存下载专用，避免被其他页面的任务拖慢。
+MEDIA_POOL = QThreadPool()
+MEDIA_POOL.setMaxThreadCount(2)
+# 安装、下载任务独立执行，允许同时进行多个下载卡片。
+DOWNLOAD_POOL = QThreadPool()
+DOWNLOAD_POOL.setMaxThreadCount(4)
+# 资源搜索图标：数量可能很多，单独限流，不能把导出 / 启动等关键任务挤到队尾。
+ICON_POOL = QThreadPool()
+ICON_POOL.setMaxThreadCount(4)
 
-def run_job(fn) -> Job:
+
+def run_job(fn, pool=None) -> Job:
     job = Job(fn)
     _ALIVE.add(job)
 
@@ -46,7 +60,7 @@ def run_job(fn) -> Job:
 
     job.signals.done.connect(_release)
     job.signals.error.connect(_release)
-    QThreadPool.globalInstance().start(job)
+    (pool or QThreadPool.globalInstance()).start(job)
     return job
 
 

@@ -137,6 +137,11 @@ def _candidate_exes():
 _cache_javas = None
 
 
+def cached_javas():
+    """已经检测到的 Java 列表；还没检测过时返回 None（不触发扫描）。"""
+    return _cache_javas
+
+
 def detect_javas(refresh: bool = False) -> list:
     global _cache_javas
     if _cache_javas is not None and not refresh:
