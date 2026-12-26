@@ -1,6 +1,6 @@
 # JiaMCL
 
-多主题、PCL-Living-Fork 风格 Glass 外壳的 Minecraft 启动器。单文件 exe，内置 Java / 游戏版本 / 模组下载与**微软正版登录**，不打包、不分发任何 Minecraft 游戏文件。
+多主题、深色 Glass 外壳的 Minecraft 启动器。单文件 exe，内置 Java / 游戏版本 / 模组下载与**微软正版登录**，不打包、不分发任何 Minecraft 游戏文件。
 
 [![Build](https://github.com/xzz678/JiaMCL/actions/workflows/build.yml/badge.svg)](https://github.com/xzz678/JiaMCL/actions/workflows/build.yml)
 [![Latest Release](https://img.shields.io/github/v/release/xzz678/JiaMCL?display_name=tag)](https://github.com/xzz678/JiaMCL/releases/latest)
@@ -17,21 +17,21 @@
 
 | 模块 | 说明 |
 | --- | --- |
-| 界面 | 全应用深色：默认纯黑无光斑，可选壁纸与深色「灵动视效」（半透明磨砂卡片 / 静态柔光）；首页为 PCL-Living-Fork 风格启动界面（180px 可收起图标+文字导航轨、深色启动卡、最近存档卡片）；PCL-LF 式快照转场；全局 PCL 风格平滑滚动（300ms 缓出）、卡片悬停、按钮按压回弹、弹窗 / 启动淡入；默认逻辑窗口 1100×680，整体界面按 85% 缩放；9 个主页面 + 下载管理页（极简首页已删除）；首页右侧为搬自 Light-Beacon/PCL2-NewsHomepage 的 PCL2 新闻主页（联网刷新 / 离线快照 / 图片 / 漏洞链接） |
-| 下载管理 | PCL 风格下载进度页：总体进度 / 速度 / 剩余文件，逐任务卡片与阶段百分比；开始安装或下载后自动打开，支持返回、移除已完成任务和清空已结束任务。底层按 PCL 的 64 线程全局调度并发下载小文件与 Range 分片；设置里可调下载线程（4~128，重启生效） |
+| 界面 | 全应用深色：默认纯黑无光斑，可选壁纸与深色「灵动视效」（半透明磨砂卡片 / 静态柔光）；首页为深色启动界面（180px 可收起图标+文字导航轨、启动卡、最近存档卡片）；快照式转场；全局平滑滚动（300ms 缓出）、卡片悬停、按钮按压回弹、弹窗 / 启动淡入；默认逻辑窗口 1100×680，整体界面按 85% 缩放；9 个主页面 + 下载管理页；首页右侧为新闻主页（联网刷新 / 离线快照 / 图片 / 漏洞链接） |
+| 下载管理 | 统一下载进度页：总体进度 / 速度 / 剩余文件，逐任务卡片与阶段百分比；开始安装或下载后自动打开，支持返回、移除已完成任务和清空已结束任务。底层为 64 线程全局调度，并发下载小文件与 HTTP Range 分片；设置里可调下载线程（4~128，重启生效） |
 | 启动 | 离线登录或微软正版登录，自定义内存 / 玩家名 / 游戏目录，实时日志输出 |
-| 实例 | 按 PCL 的「版本即实例」管理当前游戏目录 `versions` 下的版本：概览 / 独立设置 / Mod 管理 / 导出整合包，支持每版本 Java、内存、参数与自动进服；Mod 禁用会把 `.jar` 重命名为 `.jar.jiamcl` |
+| 实例 | 「版本即实例」管理当前游戏目录 `versions` 下的版本：概览 / 独立设置 / Mod 管理 / 导出整合包，支持每版本 Java、内存、参数与自动进服；Mod 禁用会把 `.jar` 重命名为 `.jar.jiamcl` |
 | 存档 | 实例页「存档」标签：世界卡片（icon.png 预览、版本、模式、时间、大小）与三级存档预览（大图、种子、出生点、游戏天数、难度等）；支持备份 zip、打开文件夹、删除；1.20+ 可快速进入世界 |
 | 嵌入式歌词 | QQ 音乐 / 网易云音乐共用的页内歌词面板：点「歌词」/ 封面 / 歌名后在当前音乐页内全区域显示；16ms 帧计时、弹簧滚动、当前句连续擦亮；右上角「全屏」/ F11 铺满整个屏幕（左侧显示当前歌曲封面），Esc 先退全屏再返回；空格播放 / 方向键切歌与快进 |
 | 版本下载 | 从 Mojang 官方清单拉取全部版本（正式版 / 快照 / 远古），支持 BMCLAPI 镜像加速，一键安装客户端 jar、依赖库、natives、资源文件 |
 | Java | 自动扫描本机 Java（含官方启动器自带运行时），缺失时从 Adoptium 下载 Temurin JRE（8 / 17 / 21），按版本自动匹配 |
-| Fabric | 通过 Fabric Meta 生成安装配置，与对应原版版本合并后安装，无需 Forge 安装器 |
-| 资源 | 模组、整合包、资源包、光影、数据包都来自 Modrinth；点击整张卡片在启动器内打开详情页，按游戏版本 / 加载器筛选并选择具体版本安装；PCL WikiEntries 中文译名：支持中文名搜索，卡片 / 详情按「钠 \| Sodium」「实体渲染机制优化 \| Entity Culling」双语显示（无译名保持英文） |
+| Fabric | 通过 Fabric Meta 生成安装配置，与对应原版版本合并后安装，无需额外安装器 |
+| 资源 | 模组、整合包、资源包、光影、数据包都来自 Modrinth；点击整张卡片在启动器内打开详情页，按游戏版本 / 加载器筛选并选择具体版本安装；资源支持中文译名搜索，卡片 / 详情按「钠 \| Sodium」「实体渲染机制优化 \| Entity Culling」双语显示（无译名保持英文） |
 | 微软登录 | 验证码（device code）流程，自动复制并打开网页；可选浏览器授权（PKCE + 本地回环）；Xbox Live → XSTS → Minecraft 令牌链，令牌自动续期 |
-| 联机 | 陶瓦联机（Terracotta 0.4.2，替换原 e4mc 页）：可选组件下载并校验、启用/停用、创建房间 / 加入房间 / 组件更新；显示房间码或连接地址、房间成员并支持复制；创建 / 加入时自动附加 EasyTier 社区在线公共中继节点（默认官方节点已失效）；支持复制联机日志；关闭窗口会停止本启动器管理的陶瓦帮助进程 |
+| 联机 | 陶瓦联机（Terracotta 0.4.2）：可选组件下载并校验、启用/停用、创建房间 / 加入房间 / 组件更新；显示房间码或连接地址、房间成员并支持复制；创建 / 加入时自动附加 EasyTier 社区在线公共中继节点（组件内置节点已失效）；支持复制联机日志；关闭窗口会停止本启动器管理的陶瓦帮助进程 |
 | 音乐 | 网易云 / QQ 音乐页签，内嵌播放与歌词（使用非官方接口，见下方说明） |
 
-中文译名索引来自 PCL-Living-Fork 的 `WikiEntries` 数据（`assets/pcl_wiki_entries.txt`）。
+资源中文译名索引数据随包内置，来源与许可见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
 
 ## 微软正版登录
 
@@ -72,7 +72,7 @@ JiaMCL/
 │  ├─ plat.py           平台差异（Windows / macOS）
 │  ├─ meta.py           Mojang 版本清单与镜像回退
 │  ├─ install.py        原版安装（jar / libraries / natives / assets）
-│  ├─ loaders.py        Fabric / Forge / NeoForge 元数据与安装
+│  ├─ loaders.py        Fabric / Forge / NeoForge / Quilt / OptiFine 安装
 │  ├─ java.py           Java 扫描与 Temurin 下载
 │  ├─ launch.py         组装启动命令并拉起游戏
 │  ├─ auth.py           离线 / 微软令牌链
@@ -80,21 +80,23 @@ JiaMCL/
 │  ├─ mods.py           Modrinth 搜索与下载
 │  ├─ instances.py      版本即实例：列表、版本独立设置、重命名 / 删除、Mod 文件与导出
 │  ├─ saves.py          存档 level.dat NBT 解析、列表、备份 zip、删除
-│  ├─ netplay.py        e4mc 联机
+│  ├─ net.py            全局下载引擎（文件级并发 + HTTP Range 分片）
+│  ├─ netplay.py        联机地址辅助（从日志识别已开放房间，给内网 / 公网地址）
+│  ├─ terracotta.py     陶瓦联机组件与本地帮助进程
 │  ├─ music*.py / qqmusic.py / netease.py   音乐页数据
 │  ├─ ai.py             AI 助手（pollinations.ai）
 │  └─ update.py         版本更新提示
 ├─ ui/                  PySide6 界面
-│  ├─ main_window.py    主窗口（PCL-LF 深色启动首页 / 可收起导航轨）与页面调度
-│  ├─ motion.py         PCL-LF 式快照转场与 MotionStack
+│  ├─ main_window.py    主窗口（深色启动首页 / 可收起导航轨）与页面调度
+│  ├─ motion.py         快照转场与 MotionStack
 │  ├─ home_widgets.py   首页版本字牌、最近存档卡片
 │  ├─ saves_view.py     存档卡片列表与三级存档预览页
-│  ├─ instance_page.py  实例页（PCL 风格：概览 / 设置 / Mod 管理 / 导出 / 存档）
+│  ├─ instance_page.py  实例页（概览 / 设置 / Mod 管理 / 导出 / 存档）
 │  ├─ pages.py          首页 / 版本 / 设置等页面（体量最大）
 │  ├─ theme.py          QSS 主题与配色
 │  └─ *_dialog.py       各对话框
-├─ assets/              icon.ico / icon.png / logo.png / pcl_wiki_entries.txt（PCL 资源译名索引）
-├─ server/              自建站点侧文件（version.json + PHP 账号接口）
+├─ assets/              icon.ico / icon.png / logo.png / 中文译名索引与新闻快照
+├─ server/              自建站点侧文件（version.json + PHP 账号接口 + 联机中继）
 ├─ tools/               开发期一次性脚本（图标生成、界面截图、历史补丁），不参与打包
 ├─ .github/workflows/   云端构建与发布
 └─ dist/                构建产物（不入库）
@@ -120,7 +122,7 @@ JiaMCL/
 ## 说明与免责
 
 - 支持离线登录与微软正版登录；不含第三方皮肤站账号。
-- Forge / NeoForge 安装器为内置拉取，未携带安装器二进制。
+- 加载器由启动器自行拉取元数据安装，不随包分发安装器二进制。
 - 下载源可在设置中切换：镜像加速（BMCLAPI）或 Mojang 官方；镜像失败会自动回退官方。
 - 音乐页签使用网易云 / QQ 音乐的非官方接口，仅作个人使用，不提供下载与再分发；接口随时可能失效。
 - 本项目与 Mojang Studios、Microsoft、网易、腾讯均无隶属关系。Minecraft 是 Mojang Studios 的商标。
