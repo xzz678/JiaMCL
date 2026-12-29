@@ -130,3 +130,20 @@ JiaMCL/
 ## 许可证
 
 [MIT](LICENSE)。第三方组件许可见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
+
+
+## Contributors
+
+<a href="https://github.com/xzz678/JiaMCL/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=xzz678/JiaMCL" alt="Contributors" />
+</a>
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=xzz678%2FJiaMCL&type=timeline&logscale=&releases=&legend=bottom-right">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=xzz678/JiaMCL&type=timeline&theme=dark&logscale&legend=bottom-right" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=xzz678/JiaMCL&type=timeline&logscale&legend=bottom-right" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=xzz678/JiaMCL&type=timeline&logscale&legend=bottom-right" />
+ </picture>
+</a>
